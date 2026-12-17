@@ -869,6 +869,7 @@ export interface CliCompatibility {
   rustTarget: string;
   status: "Current" | "Supported" | "Upcoming";
   notes: string;
+  workflows?: readonly CommandName[];
 }
 
 export const cliCompatibility: readonly CliCompatibility[] = [
@@ -880,6 +881,7 @@ export const cliCompatibility: readonly CliCompatibility[] = [
     status: "Current",
     notes:
       "AuthMatrix multi-actor enforcement, auth-mocked limits ramp, SAC heuristic mocking, cargo-llvm-cov integration.",
+    workflows: ["coverage", "limits", "audit"],
   },
   {
     version: "v0.1.0",
@@ -889,6 +891,7 @@ export const cliCompatibility: readonly CliCompatibility[] = [
     status: "Supported",
     notes:
       "Deterministic TestEnv, ledger timestamp/sequence warping, conservation balance checks, AST source code audit scanner.",
+    workflows: ["coverage", "audit"],
   },
   {
     version: "v0.3.0",
@@ -898,8 +901,78 @@ export const cliCompatibility: readonly CliCompatibility[] = [
     status: "Upcoming",
     notes:
       "Extended persistent TTL storage simulation, multi-contract cross-call limits ramp, and gas telemetry export.",
+    workflows: ["limits"],
   },
 ];
+
+/** Returns compatibility rows relevant to the selected CLI workflow. */
+export function filterCompatibilityRows(
+  rows: readonly CliCompatibility[],
+  workflow: CommandName | "all",
+): CliCompatibility[] {
+  if (workflow === "all") return [...rows];
+  return rows.filter((row) => row.workflows?.includes(workflow));
+}
+
+export interface InstallationTroubleshootingEntry {
+  title: string;
+  cause: string;
+  solution: string;
+  command?: string;
+}
+
+/** Troubleshooting guidance for the most common first-run failures. */
+export const installationTroubleshooting: readonly InstallationTroubleshootingEntry[] = [
+  {
+    title: "wasm32v1-none target is missing",
+    cause: "Rust cannot find the WebAssembly target required by Soroban contracts.",
+    solution: "Update the stable toolchain, then install the target explicitly and verify it is listed.",
+    command: "rustup update stable && rustup target add wasm32v1-none && rustup target list --installed",
+  },
+];
+
+export type HostPlatform = "linux" | "macos" | "windows";
+
+export interface PlatformInstallationStep {
+  title: string;
+  description: string;
+  command: string;
+}
+
+export const platformInstallationSteps: Record<HostPlatform, readonly PlatformInstallationStep[]> = {
+  linux: [
+    { title: "Install build tools", description: "Install the native compiler and linker used by Rust crates.", command: "sudo apt update && sudo apt install -y build-essential" },
+    { title: "Install Rust", description: "Install the stable Rust toolchain with rustup.", command: "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh" },
+  ],
+  macos: [
+    { title: "Install Xcode tools", description: "Install Apple's command-line compiler and linker.", command: "xcode-select --install" },
+    { title: "Install Rust", description: "Install the stable Rust toolchain with rustup.", command: "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh" },
+  ],
+  windows: [
+    { title: "Install Visual Studio Build Tools", description: "Install the Desktop development with C++ workload.", command: "winget install Microsoft.VisualStudio.2022.BuildTools" },
+    { title: "Install Rust", description: "Install the stable Rust toolchain with rustup-init.exe.", command: "winget install Rustlang.Rustup" },
+  ],
+};
+
+export function installationStepsForPlatform(platform: HostPlatform): readonly PlatformInstallationStep[] {
+  return platformInstallationSteps[platform];
+}
+
+/** Produces a portable Markdown checklist users can save with their project. */
+export function installationInstructionsMarkdown(platform: HostPlatform = "linux"): string {
+  const platformName = platform[0].toUpperCase() + platform.slice(1);
+  const steps = [...platformInstallationSteps[platform], ...installationSteps];
+  return [
+    "# Soroban Testkit installation",
+    "",
+    `Platform: **${platformName}**`,
+    "",
+    ...steps.flatMap((step, index) => [`${index + 1}. **${step.title}** — ${step.description}`, "   ```sh", `   ${step.command}`, "   ```", ""]),
+    "## Troubleshooting",
+    "",
+    ...installationTroubleshooting.flatMap((entry) => [`### ${entry.title}`, "", `**Cause:** ${entry.cause}`, "", `**Solution:** ${entry.solution}`, ...(entry.command ? ["", "```sh", entry.command, "```"] : []), ""]),
+  ].join("\n");
+}
 
 export interface InstallStep {
   title: string;
