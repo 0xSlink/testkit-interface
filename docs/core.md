@@ -307,6 +307,39 @@ fn two_fixtures_are_isolated() {
 }
 ```
 
+### Check isolation between test environments
+
+Each `TestEnv` owns its own host, so moving the ledger in one environment never moves another. Build two environments from the same configuration, change only the first, and assert that the second still has its starting state:
+
+```rust
+#[test]
+fn changing_one_environment_leaves_the_other_at_its_starting_state() {
+    // Initial values: two environments with the same seed and a 5-second
+    // close interval, both warped to t = 1_000.
+    let a = TestEnv::with_seed(42).with_ledger_close_interval(5);
+    let b = TestEnv::with_seed(42).with_ledger_close_interval(5);
+    a.warp_to(1_000);
+    b.warp_to(1_000);
+    let b_start = (b.now(), b.sequence());
+    assert_eq!(b_start.0, 1_000);
+    assert_eq!((a.now(), a.sequence()), b_start);
+
+    // Action: advance only environment A by one hour (3_600 s = 720 ledgers).
+    a.advance_hours(1);
+
+    // Assertions: A moved by exactly one hour...
+    assert_eq!(a.now(), 1_000 + 3_600);
+    assert_eq!(a.sequence(), b_start.1 + 720);
+
+    // ...and B still has the state it started with.
+    assert_eq!((b.now(), b.sequence()), b_start);
+}
+```
+
+If the second assertion block ever fails, the two environments are sharing a host. The usual cause is cloning the raw `Env` instead of building a second `TestEnv` or calling `clone_config()`.
+
+This example was written from the crate source and has not been compiled or run against a checkout.
+
 ## Known considerations
 
 - `TestEnv` deliberately has no `Clone` impl. To get a second environment with the same configuration, use `clone_config()`; it starts with a fresh clock and no contracts.

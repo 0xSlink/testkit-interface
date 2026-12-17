@@ -255,12 +255,127 @@ test.describe("anchored module headings under sticky navigation (#576)", () => {
   }
 });
 
+ fix/visual-a11y-isolation-tests
+test.describe("short-viewport history reachability (#573)", () => {
+  const viewport = { width: 800, height: 360 };
+
+  test(`last history row action is reachable and uncovered at ${viewport.width}x${viewport.height}`, async ({
+    page,
+    context,
+  }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+
 test.describe("long WASM path containment (#572)", () => {
   test("a 300-character unbroken filename scrolls only inside the output region at 360px", async ({ page }) => {
     const viewport = { width: 360, height: 800 };
+ main
     await page.setViewportSize(viewport);
     await page.goto("/");
     await page.evaluate(() => document.fonts.ready);
+
+ fix/visual-a11y-isolation-tests
+    // Populate history with several distinct entries by copying after each edit.
+    const path = page.getByLabel("Project or contract path");
+    for (const value of ["./contracts/a", "./contracts/b", "./contracts/c", "./contracts/d"]) {
+      await path.fill(value);
+      await page.getByRole("button", { name: /^Copy/, exact: false }).first().click();
+    }
+    await page.getByRole("button", { name: /^Show \(\d+\)$/ }).click();
+
+    const lastCopy = page.getByRole("button", { name: "Copy history command 1" });
+    await expect(lastCopy).toBeVisible();
+    await lastCopy.scrollIntoViewIfNeeded();
+    await page.evaluate(() => document.fonts.ready);
+
+    const report = await lastCopy.evaluate((button) => {
+      const rect = button.getBoundingClientRect();
+      const probe = (x: number, y: number) => {
+        const hit = document.elementFromPoint(x, y);
+        return hit === button || button.contains(hit);
+      };
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      return {
+        top: rect.top,
+        bottom: rect.bottom,
+        left: rect.left,
+        right: rect.right,
+        innerHeight: window.innerHeight,
+        innerWidth: window.innerWidth,
+        centerHit: probe(cx, cy),
+        cornersHit: [
+          probe(rect.left + 1, rect.top + 1),
+          probe(rect.right - 1, rect.bottom - 1),
+        ],
+      };
+    });
+
+    const where = `at ${viewport.width}x${viewport.height}`;
+    expect(report.top, `last history action above viewport ${where}`).toBeGreaterThanOrEqual(0);
+    expect(report.bottom, `last history action below viewport ${where}`).toBeLessThanOrEqual(report.innerHeight + 0.5);
+    expect(report.right, `last history action beyond right edge ${where}`).toBeLessThanOrEqual(report.innerWidth + 0.5);
+    expect(report.centerHit, `last history action covered at its center ${where}`).toBe(true);
+    expect(report.cornersHit, `last history action partly covered ${where}`).toEqual([true, true]);
+
+    // The action must also work, not just be visible.
+    await lastCopy.click();
+    await expect(page.getByText("History command 1 copied").first()).toBeAttached();
+  });
+});
+
+test.describe("comparison heading alignment (#574)", () => {
+  const viewport = { width: 1280, height: 800 };
+
+  test(`comparison headings stay aligned for long vs short paths at ${viewport.width}x${viewport.height}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    await page.goto("/");
+    await page.evaluate(() => document.fonts.ready);
+
+    await page.getByLabel("Project or contract path").first().fill(
+      "./workspaces/very/long/nested/path/to/a/soroban/contract/crate/with/many/segments/and/more",
+    );
+    await page.getByRole("button", { name: "Compare two configurations" }).click();
+    const panel = page.locator("#comparison-panel");
+    await expect(panel).toBeVisible();
+    await panel.getByRole("textbox").first().fill("./a");
+    await page.evaluate(() => document.fonts.ready);
+
+    const report = await panel.evaluate((root) => {
+      const rect = (el: Element) => {
+        const r = el.getBoundingClientRect();
+        return { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
+      };
+      const ths = Array.from(root.querySelectorAll("thead th")).map(rect);
+      const headings = Array.from(root.querySelectorAll(".comparison-commands h4")).map(rect);
+      return {
+        ths,
+        headings,
+        scrollWidth: document.documentElement.scrollWidth,
+        clientWidth: document.documentElement.clientWidth,
+      };
+    });
+
+    const where = `at ${viewport.width}x${viewport.height}`;
+    expect(report.ths.length, `table headings missing ${where}`).toBe(4);
+    const tops = report.ths.map((r) => r.top);
+    expect(
+      Math.max(...tops) - Math.min(...tops),
+      `table column headings not on one line (tops ${tops.join(", ")}) ${where}`,
+    ).toBeLessThanOrEqual(1);
+
+    expect(report.headings.length, `command headings missing ${where}`).toBe(2);
+    expect(
+      Math.abs(report.headings[0].top - report.headings[1].top),
+      `command headings misaligned (tops ${report.headings.map((r) => r.top).join(", ")}) ${where}`,
+    ).toBeLessThanOrEqual(1);
+    expect(
+      report.headings[1].left,
+      `command headings not in separate columns ${where}`,
+    ).toBeGreaterThan(report.headings[0].right - 1);
+
+    expect(report.scrollWidth, `document widened horizontally ${where}`).toBeLessThanOrEqual(report.clientWidth);
 
     await page.getByRole("button", { name: "limits" }).click();
     const filename = `${"a".repeat(295)}.wasm`;
@@ -300,5 +415,6 @@ test.describe("long WASM path containment (#572)", () => {
     if (report.regionScrollWidth > report.regionClientWidth) {
       expect(["auto", "scroll"], `output region must scroll its own overflow ${at}`).toContain(report.regionOverflowX);
     }
+ main
   });
 });

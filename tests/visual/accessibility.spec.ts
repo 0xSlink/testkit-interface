@@ -55,6 +55,60 @@ test.describe("keyboard-only navigation (#109)", () => {
     await expect(workspaceTab).toBeFocused();
     await expect(workspaceTab).toHaveAttribute("aria-selected", "true");
   });
+
+  test("workflow tablist exposes exactly one Tab stop and arrows move selection and panel (#568)", async ({ page }) => {
+    await page.goto("/");
+    await page.evaluate(() => document.fonts.ready);
+
+    const tablist = page.getByRole("tablist", { name: "Soroban workflow docs" });
+    const tabs = tablist.getByRole("tab");
+    const count = await tabs.count();
+    expect(count).toBeGreaterThan(1);
+
+    // Only the selected tab is in the Tab order; the rest are roving (tabindex -1).
+    const tabIndexes = await tabs.evaluateAll((els) => els.map((el) => el.getAttribute("tabindex")));
+    expect(tabIndexes.filter((value) => value === "0"), `tabindex values: ${tabIndexes.join(",")}`).toHaveLength(1);
+
+    // Tab from the control before the tablist lands on the selected tab, and a
+    // second Tab leaves the tablist instead of visiting another tab.
+    const selected = tablist.locator('[role="tab"][aria-selected="true"]');
+    await expect(selected).toHaveCount(1);
+    await page.evaluate(() => {
+      const list = document.querySelector('[role="tablist"][aria-label="Soroban workflow docs"]');
+      const focusables = Array.from(
+        document.querySelectorAll<HTMLElement>("a[href], button, input, select, textarea, [tabindex]"),
+      ).filter((el) => el.tabIndex >= 0 && !list?.contains(el));
+      const before = focusables.filter(
+        (el) => list && el.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING,
+      );
+      before[before.length - 1]?.focus();
+    });
+    await page.keyboard.press("Tab");
+    await expect(selected).toBeFocused();
+    await page.keyboard.press("Tab");
+    const stillInTablist = await page.evaluate(
+      () => !!document.activeElement?.closest('[role="tablist"][aria-label="Soroban workflow docs"]'),
+    );
+    expect(stillInTablist, "second Tab stayed inside the workflow tablist (extra tab stop)").toBe(false);
+
+    // Arrow keys update selection, focus, and the visible panel.
+    await selected.focus();
+    const firstId = await selected.getAttribute("id");
+    await page.keyboard.press("ArrowRight");
+    const next = tablist.locator('[role="tab"][aria-selected="true"]');
+    await expect(next).toHaveCount(1);
+    await expect(next).toBeFocused();
+    expect(await next.getAttribute("id")).not.toBe(firstId);
+    await expect(next).toHaveAttribute("tabindex", "0");
+    await expect(selected).not.toHaveAttribute("aria-selected", "true");
+
+    const panelId = await next.getAttribute("aria-controls");
+    expect(panelId).toBeTruthy();
+    const panel = page.locator(`#${panelId}`);
+    await expect(panel).toBeVisible();
+    await expect(panel).toHaveAttribute("aria-labelledby", (await next.getAttribute("id")) ?? "");
+    await expect(page.locator('.workflow-panel:not([hidden])')).toHaveCount(1);
+  });
 });
 
 test.describe("screen reader structure (#108)", () => {
