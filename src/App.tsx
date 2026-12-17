@@ -999,6 +999,15 @@ export default function App() {
   const copyButtonRef = useRef<HTMLButtonElement>(null);
  main
 
+  // #567 — the Clear button unmounts as soon as the filter is empty, which
+  // would drop keyboard focus to <body>. Clear only the search text (unlike
+  // resetModuleFilter, keep the category) and return focus to the field so
+  // typing can resume immediately.
+  const clearModuleSearch = () => {
+    setModuleFilter("");
+    moduleSearchRef.current?.focus();
+  };
+
   // Resetting from the empty state removes the button that had focus, so move
   // focus back to the search box instead of dropping it to <body> (#123).
   const resetModuleFilter = () => {
@@ -2456,7 +2465,7 @@ export default function App() {
                   <button
                     type="button"
                     className="module-filter-clear"
-                    onClick={() => setModuleFilter("")}
+                    onClick={clearModuleSearch}
                     aria-label="Clear module search"
                   >
                     Clear
