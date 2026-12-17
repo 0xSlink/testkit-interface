@@ -3,6 +3,10 @@ import { describe, expect, it } from "vitest";
 import {
   buildCommand,
   cliCompatibility,
+  filterCompatibilityRows,
+  installationInstructionsMarkdown,
+  installationStepsForPlatform,
+  installationTroubleshooting,
   compareConfigurations,
   effectiveDefaults,
   formatCommandLine,
@@ -327,6 +331,23 @@ describe("cliCompatibility", () => {
       expect(row.status).toBeTruthy();
       expect(row.notes).toBeTruthy();
     }
+  });
+
+  it("filters rows by workflow without changing the source list", () => {
+    expect(filterCompatibilityRows(cliCompatibility, "limits").every((row) => row.workflows?.includes("limits"))).toBe(true);
+    expect(filterCompatibilityRows(cliCompatibility, "all")).toHaveLength(cliCompatibility.length);
+  });
+});
+
+describe("platform installation guidance", () => {
+  it("provides host-specific setup and a downloadable Markdown document", () => {
+    expect(installationStepsForPlatform("windows")[0].command).toContain("winget");
+    expect(installationStepsForPlatform("macos")[0].command).toContain("xcode-select");
+    const markdown = installationInstructionsMarkdown("linux");
+    expect(markdown).toContain("# Soroban Testkit installation");
+    expect(markdown).toContain("wasm32v1-none");
+    expect(markdown).toContain("## Troubleshooting");
+    expect(installationTroubleshooting.length).toBeGreaterThan(0);
   });
 });
 
