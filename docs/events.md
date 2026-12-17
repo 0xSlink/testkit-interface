@@ -39,6 +39,78 @@ fn deposit_emits_typed_transfer_event() {
 
 In a real contract test, wrap the single contract call you want to inspect inside `EventLog::capture` so unrelated setup calls do not pollute the captured event list.
 
+## Topic order is significant (#541)
+
+Soroban topics are an ordered tuple, not a set. This fixture publishes one transfer event with distinct `from` and `to` addresses; the expected event is exactly `("transfer", from, to)` with `125_i128` as its data. The correct assertion passes, while swapping the two addresses does not match the published event.
+
+```rust
+use soroban_sdk::{contract, contractimpl, symbol_short, Address, Env};
+use soroban_testkit::core::TestEnv;
+use soroban_testkit::events::EventLog;
+
+#[contract]
+pub struct TransferEmitter;
+
+#[contractimpl]
+impl TransferEmitter {
+    pub fn transfer(env: Env, from: Address, to: Address, amount: i128) {
+        env.events().publish(
+            (symbol_short!("transfer"), from, to),
+            amount,
+        );
+    }
+}
+
+#[test]
+fn transfer_topics_must_match_in_order() {
+    let env = TestEnv::new();
+    let contract_id = env.env().register(TransferEmitter, ());
+    let client = TransferEmitterClient::new(env.env(), &contract_id);
+    let from = env.address();
+    let to = env.address();
+    assert_ne!(from, to);
+
+    let log = EventLog::capture(&env, || {
+        client.transfer(&from, &to, &125);
+    });
+
+    log.assert_count(1);
+    // Expected event: topics ("transfer", from, to), data 125_i128.
+    log.assert_topic(
+        &contract_id,
+        (symbol_short!("transfer"), from.clone(), to.clone()),
+    );
+    log.assert_data::<i128>(&contract_id, 125);
+
+}
+
+#[test]
+#[should_panic]
+fn swapped_transfer_topics_do_not_match() {
+    let env = TestEnv::new();
+    let contract_id = env.env().register(TransferEmitter, ());
+    let client = TransferEmitterClient::new(env.env(), &contract_id);
+    let from = env.address();
+    let to = env.address();
+    assert_ne!(from, to);
+
+    let log = EventLog::capture(&env, || {
+        client.transfer(&from, &to, &125);
+    });
+
+    // Swapped and intentionally incorrect: the event was published as (transfer, from, to).
+    log.assert_topic(
+        &contract_id,
+        (symbol_short!("transfer"), to, from),
+    );
+}
+```
+
+### Before-and-after regression check
+
+- **Before (order-insensitive assumption):** Treating the address topics as an unordered pair makes `(transfer, to, from)` appear equivalent to `(transfer, from, to)`, so a sender/recipient reversal can go unnoticed.
+- **After:** `transfer_topics_must_match_in_order` asserts the expected tuple and payload; `swapped_transfer_topics_do_not_match` is an executable `#[should_panic]` regression. Both tests use only `EventLog::capture`, `assert_count`, `assert_topic`, and `assert_data` from the API above.
+
 ## Common failure modes
 
 - **`expected N events, found M`**: setup calls (such as `token.mint` or initialization) ran inside `EventLog::capture`, or a cross-contract call emitted an extra event. Move setup before `EventLog::capture`, or filter by `contract_id`.
