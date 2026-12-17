@@ -3334,7 +3334,6 @@ describe("Assigned command-builder regressions (#346, #348, #351)", () => {
 describe("Command history restore with an active module filter (#358)", () => {
   const originalClipboard = navigator.clipboard;
 
- main
   afterEach(() => {
     Object.defineProperty(navigator, "clipboard", {
       value: originalClipboard,
@@ -3491,7 +3490,6 @@ describe("Clipboard feedback and usability regressions (#16-#19)", () => {
 
   it("does not let an older copy timer reset newer copy feedback (#16)", async () => {
     vi.useFakeTimers();
- main
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {
       value: { writeText },
@@ -3547,7 +3545,6 @@ describe("Clipboard feedback and usability regressions (#16-#19)", () => {
 
   it("shows a visible error when the clipboard rejects a copy (#17)", async () => {
     const writeText = vi.fn().mockRejectedValue(new Error("denied"));
- main
     Object.defineProperty(navigator, "clipboard", {
       value: { writeText },
       configurable: true,
@@ -3593,6 +3590,5 @@ describe("Clipboard feedback and usability regressions (#16-#19)", () => {
     expect(screen.getByTestId("command-output")).toHaveTextContent(
       "soroban-testkit audit . --strict",
     );
- main
   });
 });
