@@ -10,6 +10,7 @@
 - `token.transfer(&from, &to, amount)` — transfers `amount` tokens from `from` to `to` while enforcing SAC authorization.
 - `token.approve(&owner, &spender, amount, expiration_ledger)` — approves `spender` to transfer up to `amount` on behalf of `owner` until `expiration_ledger`.
 - `token.transfer_from(&spender, &from, &to, amount)` — transfers `amount` from `from` to `to` using an existing allowance for `spender`.
+- `TokenClient::allowance(&owner, &spender)` — reads the remaining delegated allowance from the SAC test double; create the client with `TokenClient::new(env.env(), &token.address())`.
 - `token.balance(&id)` / `token.assert_balance(&id, expected)` — reads an account's `i128` balance or asserts it equals `expected`.
 
 ## Quick start
@@ -214,4 +215,159 @@ fn later_approve_replaces_earlier_spender_allowance() {
 
 - **Before (additive assumption):** Treating `approve(..., 600)` followed by `approve(..., 250)` as cumulative (`850`) or thinking the larger `600` limit still applies predicts `transfer_from(..., 300)` will succeed.
 - **After:** Inspecting `allowance(&alice, &spender) == 250` and verifying `try_transfer_from(..., 300)` fails while `transfer_from(..., 200)` leaves `alice = 800`, `bob = 200` locks in overwrite semantics.
+
+## Spending only part of an allowance (#542)
+
+An approved amount is a spending limit, not an all-or-nothing transfer. After a delegated transfer, check the remaining allowance and use part of it in a second transfer. This fixture uses the `env.token()` SAC test double; `mock_all_auths` isolates allowance behavior from authorization behavior.
+
+### Starting state, operations, and expected final balances
+
+- **Starting balances:** `alice = 1_000`, `bob = 0`
+- **Approval:** `alice` approves `spender` for `800` base units.
+- **First operation:** `spender` transfers `300` from `alice` to `bob`; remaining allowance is `500`.
+- **Second operation:** `spender` transfers `200` from `alice` to `bob`.
+- **Expected final balances:** `alice = 500`, `bob = 500`; remaining allowance is `300`.
+
+```rust
+use soroban_sdk::token::TokenClient;
+use soroban_sdk::MuxedAddress;
+use soroban_testkit::core::TestEnv;
+
+#[test]
+fn partial_allowance_remains_available_for_another_transfer() {
+    let env = TestEnv::new();
+    let token = env.token();
+    let alice = env.address();
+    let bob = env.address();
+    let spender = env.address();
+    let client = TokenClient::new(env.env(), &token.address());
+    env.env().mock_all_auths();
+
+    // Starting balances: alice = 1_000, bob = 0.
+    token.mint(&alice, 1_000);
+    let expiration = env.sequence() + 100;
+    client.approve(&alice, &spender, &800, &expiration);
+
+    // Spend only 300 of the 800-unit approval; 500 remains for a later transfer.
+    client.transfer_from(&spender, &alice, &MuxedAddress::from(bob.clone()), &300);
+    assert_eq!(client.allowance(&alice, &spender), 500);
+
+    // Spend another 200 from the remaining allowance.
+    client.transfer_from(&spender, &alice, &MuxedAddress::from(bob.clone()), &200);
+
+    token.assert_balance(&alice, 500);
+    token.assert_balance(&bob, 500);
+    assert_eq!(client.allowance(&alice, &spender), 300);
+}
+```
+
+### Before-and-after regression check
+
+- **Before (approval treated as consumed at first use):** A test that spends `300` from an `800` approval but never checks the allowance can miss an implementation that incorrectly clears all `800` units after that transfer.
+- **After:** The first transfer must leave `500`; a second `200` transfer succeeds, yielding balances `500` and `500` and a remaining allowance of `300`.
+
+## Allowance expiry across ledger changes (#543)
+
+An allowance can be used before its expiration ledger but not after it. The example deliberately performs the first delegated transfer at a sequence below the expiration, then advances the ledger to a sequence above the expiration before trying again. `try_transfer_from` lets the test assert the rejection without aborting the test.
+
+### Starting state, operations, and expected final balances
+
+- **Starting balances:** `alice = 1_000`, `bob = 0`
+- **Approval:** `alice` approves `spender` for `400` units through `expiration = start_sequence + 5`.
+- **Before expiration:** Advance four ledgers (to `expiration - 1`) and transfer `100`; this succeeds.
+- **After expiration:** Advance two more ledgers (to `expiration + 1`) and try to transfer another `50`; this is rejected because the allowance has expired.
+- **Expected final balances:** `alice = 900`, `bob = 100`; the rejected operation changes neither balance.
+
+```rust
+use soroban_sdk::token::TokenClient;
+use soroban_sdk::MuxedAddress;
+use soroban_testkit::core::TestEnv;
+
+#[test]
+fn delegated_transfer_stops_after_allowance_expiration_ledger() {
+    let env = TestEnv::new();
+    let token = env.token();
+    let alice = env.address();
+    let bob = env.address();
+    let spender = env.address();
+    let client = TokenClient::new(env.env(), &token.address());
+    env.env().mock_all_auths();
+
+    // Starting balances: alice = 1_000, bob = 0.
+    token.mint(&alice, 1_000);
+    let start_sequence = env.sequence();
+    let expiration = start_sequence + 5;
+    client.approve(&alice, &spender, &400, &expiration);
+
+    // At expiration - 1, the allowance is still live and 100 transfers successfully.
+    env.advance_ledgers(4);
+    assert_eq!(env.sequence(), expiration - 1);
+    client.transfer_from(&spender, &alice, &MuxedAddress::from(bob.clone()), &100);
+    token.assert_balance(&alice, 900);
+    token.assert_balance(&bob, 100);
+
+    // At expiration + 1, a further delegated transfer is rejected.
+    env.advance_ledgers(2);
+    assert_eq!(env.sequence(), expiration + 1);
+    let expired = client.try_transfer_from(
+        &spender,
+        &alice,
+        &MuxedAddress::from(bob.clone()),
+        &50,
+    );
+    assert!(expired.is_err());
+
+    // The failed post-expiration call leaves the balances unchanged.
+    token.assert_balance(&alice, 900);
+    token.assert_balance(&bob, 100);
+}
+```
+
+### Before-and-after regression check
+
+- **Before (only checking allowance creation):** Approving `400` and immediately asserting the recorded allowance does not prove that ledger progression invalidates spending rights.
+- **After:** The test proves a `100` transfer succeeds at `expiration - 1`, then proves a `50` transfer fails at `expiration + 1` with both balances unchanged.
+
+## Token test doubles keep independent asset state (#544)
+
+Two calls to `env.token()` create separate SAC test doubles. Mint the same accounts on both assets, transfer on only one, and assert both assets' balances so an accidental shared balance map is detected.
+
+### Starting state, operation, and expected final balances
+
+- **Starting balances:** On each asset, `alice = 1_000` and `bob = 0`.
+- **Operation:** Transfer `300` from `alice` to `bob` on `asset_a` only.
+- **Expected final balances on `asset_a`:** `alice = 700`, `bob = 300`.
+- **Expected final balances on `asset_b`:** `alice = 1_000`, `bob = 0`.
+
+```rust
+use soroban_testkit::core::TestEnv;
+
+#[test]
+fn transferring_one_token_double_does_not_change_another() {
+    let env = TestEnv::new();
+    let asset_a = env.token();
+    let asset_b = env.token();
+    let alice = env.address();
+    let bob = env.address();
+    env.env().mock_all_auths();
+
+    // Starting state: both assets have the same balances for both accounts.
+    asset_a.mint(&alice, 1_000);
+    asset_b.mint(&alice, 1_000);
+
+    // Operation: transfer only on asset_a.
+    asset_a.transfer(&alice, &bob, 300);
+
+    // Final state: asset_a changed, while asset_b retained its starting balances.
+    asset_a.assert_balance(&alice, 700);
+    asset_a.assert_balance(&bob, 300);
+    asset_b.assert_balance(&alice, 1_000);
+    asset_b.assert_balance(&bob, 0);
+}
+```
+
+### Before-and-after regression check
+
+- **Before (checking only the active asset):** Verifying `asset_a` alone cannot reveal whether its transfer also mutated a shared balance store used by `asset_b`.
+- **After:** The test verifies both accounts on both token doubles; only `asset_a` changes after the transfer.
 
