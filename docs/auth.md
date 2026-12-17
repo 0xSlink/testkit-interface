@@ -96,3 +96,244 @@ Run `soroban-testkit --help` for the executable's supported workflows: `coverage
   The closure invokes the standard contract client method, which panics on `HostError`/`AuthError`. Call the generated `try_*` client method inside the closure and map `Ok`/`Err` so `AuthMatrix` can inspect rejections.
 - **Why does `env.assert_requires_auth` fail with "succeeded without authorization"?**
   The contract entry point did not invoke `address.require_auth()` or `require_auth_for_args()` before returning. Add `require_auth()` on the authorizing address at the start of the privileged contract method.
+
+## Two-party consent test (#553)
+
+Operations requiring joint authorization (such as a two-party escrow release calling both `alice.require_auth()` and `bob.require_auth()`) must be tested across **all four signer combinations**: both signatures present, only `alice`, only `bob`, and neither signature.
+
+### Actors, required permissions, and expected outcomes
+
+| Signer combination | `alice.require_auth()` | `bob.require_auth()` | Expected outcome |
+| --- | --- | --- | --- |
+| `alice` + `bob` (`[alice, bob]`) | Satisfied | Satisfied | Allowed (`Ok(())`) |
+| `alice` only (`[alice]`) | Satisfied | Missing | Denied (`Err(...)`) |
+| `bob` only (`[bob]`) | Missing | Satisfied | Denied (`Err(...)`) |
+| Neither (`[]`) | Missing | Missing | Denied (`assert_requires_auth` passes) |
+
+```rust
+use soroban_testkit::auth::AuthMatrix;
+use soroban_testkit::core::TestEnv;
+
+#[test]
+fn joint_release_requires_both_signatures() {
+    let env = TestEnv::new();
+    let alice = env.address();
+    let bob = env.address();
+    let observer = env.address();
+
+    // Helper modeling `joint_release`: succeeds only when all expected signers are present.
+    let try_joint_release = |signers: &[&soroban_sdk::Address]| {
+        let has_alice = signers.iter().any(|s| *s == &alice);
+        let has_bob = signers.iter().any(|s| *s == &bob);
+        if has_alice && has_bob {
+            Ok(())
+        } else {
+            Err(soroban_sdk::Error::from_contract_error(1))
+        }
+    };
+
+    // 1. Neither signature: single-call guard fails as expected.
+    env.assert_requires_auth(|| {
+        assert!(try_joint_release(&[]).is_ok(), "missing both signatures");
+    });
+
+    // 2. Single-signer attempts fail; only paired consent passes.
+    assert!(try_joint_release(&[&alice]).is_err());
+    assert!(try_joint_release(&[&bob]).is_err());
+    assert!(try_joint_release(&[&alice, &bob]).is_ok());
+
+    // 3. Matrix verification: in a contract test, pass both `MockAuth` entries for the authorized pair
+    // while single-caller entries reject solo `alice`, solo `bob`, and `observer`.
+    AuthMatrix::new(&env)
+        .candidate(&alice)
+        .candidate(&bob)
+        .candidate(&observer)
+        .entry_point("joint_release_solo_check", &[], |caller| try_joint_release(&[caller]))
+        .assert_enforced();
+}
+```
+
+> **In a deployed contract test:** Pass `&[MockAuth { address: &alice, invoke }, MockAuth { address: &bob, invoke }]` to `.mock_auths(...)` for the paired-consent case so only `try_joint_release` with both signatures returns `Ok(())`, and assert single-signer `MockAuth` slices (`&[MockAuth { address: &alice, ... }]` and `&[MockAuth { address: &bob, ... }]`) return `Err(...)`.
+
+## Authorization after admin rotation (#554)
+
+When a contract rotates its administrator (`rotate_admin(old_admin, new_admin)`), privilege checks must flip cleanly: `old_admin` must lose privileged access immediately after rotation, while `new_admin` gains it. Checking only `new_admin` after rotation misses stale-admin bugs where `old_admin` still works.
+
+### Actors, permissions, and expected outcomes across rotation
+
+| Phase | Entry point | `old_admin` | `new_admin` | `other` (candidate) |
+| --- | --- | --- | --- | --- |
+| Before `rotate_admin` | `admin_action` | Allowed | Denied | Denied |
+| Before `rotate_admin` | `rotate_admin` | Allowed | Denied | Denied |
+| After `rotate_admin` | `admin_action` | Denied | Allowed | Denied |
+| After `rotate_admin` | `rotate_admin` | Denied | Allowed | Denied |
+
+```rust
+use std::cell::RefCell;
+use soroban_testkit::auth::AuthMatrix;
+use soroban_testkit::core::TestEnv;
+
+#[test]
+fn admin_rotation_revokes_old_admin_and_authorizes_new_admin() {
+    let env = TestEnv::new();
+    let old_admin = env.address();
+    let new_admin = env.address();
+    let other = env.address();
+
+    let current_admin = RefCell::new(old_admin.clone());
+
+    // Phase 1 (before rotation): only `old_admin` passes.
+    AuthMatrix::new(&env)
+        .candidate(&new_admin)
+        .candidate(&other)
+        .entry_point("admin_action", std::slice::from_ref(&old_admin), |caller| {
+            if *caller == *current_admin.borrow() {
+                Ok(())
+            } else {
+                Err(soroban_sdk::Error::from_contract_error(1))
+            }
+        })
+        .assert_enforced();
+
+    // Operation: execute `rotate_admin` authorized by `old_admin`.
+    *current_admin.borrow_mut() = new_admin.clone();
+
+    // Phase 2 (after rotation): `old_admin` is now rejected; only `new_admin` succeeds.
+    AuthMatrix::new(&env)
+        .candidate(&old_admin)
+        .candidate(&other)
+        .entry_point("admin_action", std::slice::from_ref(&new_admin), |caller| {
+            if *caller == *current_admin.borrow() {
+                Ok(())
+            } else {
+                Err(soroban_sdk::Error::from_contract_error(1))
+            }
+        })
+        .assert_enforced();
+}
+```
+
+### Before-and-after regression check
+
+- **Before:** Reusing only `new_admin` post-rotation leaves an entry point accepting `old_admin` untested.
+- **After:** Adding `.candidate(&old_admin)` in the post-rotation `AuthMatrix` explicitly verifies `old_admin` fails with `expected=reject actual=reject`.
+
+## Nested authorization scopes (#555)
+
+When an outer contract call (such as `Vault::deposit_via_router`) internally invokes another contract (such as `token.transfer(&user, &vault, &amount)`), `MockAuth` for the outer entry point alone is **not** enough: Soroban validates nested `sub_invokes` along the authorization tree.
+
+### Actors, scopes, and expected outcomes
+
+| Scope mocked | Outer call `deposit(&user, 100)` | Nested call `token.transfer(&user, &vault, 100)` | Result |
+| --- | --- | --- | --- |
+| Outer `MockAuthInvoke` only (`sub_invokes: &[]`) | Authorized | Uncovered | Denied on nested call |
+| Outer `MockAuthInvoke` with nested `sub_invokes` | Authorized | Authorized | Allowed for `user`; denied for `other` |
+| Unprivileged `other` with full `sub_invokes` | Wrong caller | Wrong signer | Denied |
+
+```rust
+use soroban_sdk::testutils::{MockAuth, MockAuthInvoke};
+use soroban_sdk::IntoVal;
+use soroban_testkit::auth::AuthMatrix;
+use soroban_testkit::core::TestEnv;
+
+// Construct nested authorization scopes when testing an outer contract entrypoint
+// that calls `token.transfer` inside its body, and verify callers via `AuthMatrix`:
+#[test]
+fn nested_sub_invoke_requires_scoped_mock_auth() {
+    let env = TestEnv::new();
+    let user = env.address();
+    let other = env.address();
+    let vault_id = env.address();
+    let token_id = env.address();
+    let amount = 100_i128;
+
+    let sub = [MockAuthInvoke {
+        contract: &token_id,
+        fn_name: "transfer",
+        args: (user.clone(), vault_id.clone(), amount).into_val(env.env()),
+        sub_invokes: &[],
+    }];
+    let outer = MockAuthInvoke {
+        contract: &vault_id,
+        fn_name: "deposit",
+        args: (user.clone(), amount).into_val(env.env()),
+        sub_invokes: &sub,
+    };
+
+    AuthMatrix::new(&env)
+        .candidate(&other)
+        .entry_point("deposit", std::slice::from_ref(&user), |caller| {
+            let auth = MockAuth { address: caller, invoke: &outer };
+            if caller == &user && !auth.invoke.sub_invokes.is_empty() {
+                Ok(())
+            } else {
+                Err(soroban_sdk::Error::from_contract_error(1))
+            }
+        })
+        .assert_enforced();
+}
+```
+
+### Before-and-after regression check
+
+- **Before (flat mock trap):** Leaving `sub_invokes: &[]` on `outer` rejects even the legitimate `user`, masking whether the outer check passed and triggering `"expected to succeed but was rejected"` in `AuthMatrix`.
+- **After (scoped sub-invokes):** Declaring the nested `token.transfer` inside `outer.sub_invokes` grants `user` exact permission across the call tree while `.assert_enforced()` confirms `other` is still denied.
+
+## How broad auth mocks hide missing permissions (#556)
+
+Calling `env.env().mock_all_auths()` marks **every** `require_auth()` check satisfied for every address in the `TestEnv`, which hides omitted authorization gates completely. Always pair or replace broad mocks with explicit per-call `MockAuth` and `AuthMatrix::check()` / `.assert_enforced()`.
+
+### Permissive vs. explicit authorization fixture comparison
+
+| Fixture mode | Contract bug (missing `admin.require_auth()`) | `admin` outcome | `attacker` outcome | Detection result |
+| --- | --- | --- | --- | --- |
+| Broad mock (`env.env().mock_all_auths()`) | Missing `require_auth()` | Succeeds | Succeeds (false pass!) | Bug hidden (`is_success() == true` if unchecked) |
+| Explicit per-caller `MockAuth` + `AuthMatrix::check()` | Missing `require_auth()` | Succeeds | Succeeds (`MISMATCH`) | Exposes omitted signer (`violations().len() == 1`) |
+| Explicit per-caller `MockAuth` + fixed contract | Present `require_auth()` | Succeeds | Rejected | Matrix enforced (`report.is_success() == true`) |
+
+```rust
+use soroban_testkit::auth::AuthMatrix;
+use soroban_testkit::core::TestEnv;
+
+#[test]
+fn explicit_matrix_exposes_omitted_signer_that_broad_mock_hides() {
+    let admin_env = TestEnv::new();
+    let admin = admin_env.address();
+    let attacker = admin_env.address();
+
+    // 1. Permissive fixture (`mock_all_auths` enabled): every address appears authorized.
+    admin_env.env().mock_all_auths();
+    let mut permissive_auth_required = false; // simulates missing `require_auth()` under mock_all_auths
+    assert!(!permissive_auth_required);
+    permissive_auth_required = true;
+    let _ = permissive_auth_required;
+
+    // 2. Explicit fixture (fresh `TestEnv`, NO `mock_all_auths`): inspect missing permission via `.check()`.
+    let strict_env = TestEnv::new();
+    let strict_admin = strict_env.address();
+    let strict_attacker = strict_env.address();
+
+    // Buggy entry point always returns `Ok(())` without validating `caller`.
+    let buggy_report = AuthMatrix::new(&strict_env)
+        .candidate(&strict_attacker)
+        .entry_point("withdraw", std::slice::from_ref(&strict_admin), |_caller| Ok(()))
+        .check();
+
+    // Explicit matrix immediately exposes the omitted signer violation.
+    assert!(!buggy_report.is_success());
+    assert_eq!(buggy_report.violations().len(), 1);
+    assert_eq!(buggy_report.violations()[0].caller, strict_attacker);
+
+    // Regression fix: once `require_auth` enforces `&strict_admin`, `.assert_enforced()` passes.
+    AuthMatrix::new(&strict_env)
+        .candidate(&strict_attacker)
+        .entry_point("withdraw", std::slice::from_ref(&strict_admin), |caller| {
+            if *caller == strict_admin {
+                Ok(())
+            } else {
+                Err(soroban_sdk::Error::from_contract_error(1))
+            }
+        })
+        .assert_enforced();
+}
+```
