@@ -79,3 +79,106 @@ For multi-step lifecycles (such as vesting schedules with repeated claims), use 
   An intermediate state transition temporarily minted, burned, or miscounted a participant's balance before a later step compensated for it. Include every holding address (such as escrow or fee vaults) in the conserved total at each step.
 - **Why do negative amounts cause a panic before my conservation check runs?**
   Soroban SAC `transfer` and `mint` reject negative `i128` amounts at the host boundary. Validate `amount > 0` (or `>= 0` where zero-value no-ops are allowed) at contract entry points.
+
+## Conservation with explicit fees (#547)
+
+When a transfer deducts a protocol fee from a gross debit, value conservation must include **three** account deltas simultaneously: the sender (`-gross`), the recipient (`+net`), and the fee collector (`+fee`). Omitting the fee collector looks like a supply leak in `Conservation`.
+
+### Numeric fixture and invariant
+
+- **Starting balances:** `sender = 1_000`, `recipient = 0`, `fee_collector = 0` (`deposited = 1_000`)
+- **Single fee-bearing transfer:** `gross = 400`, `fee = 12` (3%), `net = 388`
+- **Account deltas:** `sender = -400` (`remaining = 600`), `recipient = +388`, `fee_collector = +12`
+- **Expected invariant:** `Conservation { deposited: 1_000, withdrawn: recipient_delta + fee_delta, refunded: 0, remaining: 600 }.assert_holds()` (`388 + 12 + 600 == 1_000`)
+
+```rust
+use soroban_testkit::money::Conservation;
+
+#[test]
+fn single_transfer_with_explicit_fee_conserves_value() {
+    let deposited = 1_000_i128;
+    let gross = 400_i128;
+    let fee = gross * 300 / 10_000; // 12 units (300 bps)
+    let net_to_recipient = gross - fee; // 388 units
+    let sender_remaining = deposited - gross; // 600 units
+
+    // Account for both recipient (+388) and fee collector (+12) deltas together.
+    Conservation {
+        deposited,
+        withdrawn: net_to_recipient + fee,
+        refunded: 0,
+        remaining: sender_remaining,
+    }
+    .assert_holds();
+}
+```
+
+### Failing counterexample
+
+If the conservation check includes `recipient` (`388`) and `sender` (`600`) while omitting the `fee_collector` delta (`12`), `Conservation::assert_holds()` immediately flags the missing `12` units:
+
+```rust
+#[test]
+#[should_panic(expected = "conservation violated: deposited=1000 withdrawn=388 refunded=0 remaining=600 delta=12")]
+fn omitting_fee_collector_delta_fails_conservation() {
+    // Regression check: tracking only net_to_recipient (388) leaks the 12-unit fee.
+    Conservation {
+        deposited: 1_000,
+        withdrawn: 388,
+        refunded: 0,
+        remaining: 600,
+    }
+    .assert_holds();
+}
+```
+
+## Uneven payout rounding (#548)
+
+Integer division (`10 / 3 == 3`) drops remainders. When a pool splits `10` units equally among `3` recipients, each recipient gets `3` units (`9` total), and the remaining `1` unit must stay accounted for (either left in `remaining`, refunded via `refunded`, or assigned explicitly to one recipient).
+
+### Numeric fixture and invariant
+
+- **Pool balance (`deposited`):** `10`
+- **Equal shares (`3` recipients):** `10 / 3 = 3` each -> `withdrawn = 3 * 3 = 9`
+- **Remainder (`10 % 3`):** `remaining = 1` still held by the pool (or explicitly added to `refunded = 1` / recipient 0)
+- **Expected invariant:** `Conservation { deposited: 10, withdrawn: 9, refunded: 0, remaining: 1 }.assert_holds()`
+
+```rust
+use soroban_testkit::money::Conservation;
+
+#[test]
+fn uneven_ten_way_split_accounts_for_remainder_unit() {
+    let pool_deposited = 10_i128;
+    let recipients = 3_i128;
+    let per_recipient = pool_deposited / recipients; // 3
+    let total_paid = per_recipient * recipients; // 9
+    let dust_remaining = pool_deposited - total_paid; // 1
+
+    Conservation {
+        deposited: pool_deposited,
+        withdrawn: total_paid,
+        refunded: 0,
+        remaining: dust_remaining,
+    }
+    .assert_holds();
+}
+```
+
+### Failing counterexample
+
+Assuming integer division paid out all `10` units (`remaining = 0`) leaves `withdrawn = 9 != deposited = 10`, failing conservation by `delta = 1`:
+
+```rust
+#[test]
+#[should_panic(expected = "conservation violated: deposited=10 withdrawn=9 refunded=0 remaining=0 delta=1")]
+fn dropping_remainder_unit_fails_conservation() {
+    // Regression check: treating 10 / 3 * 3 as exhausting the 10-unit pool leaks 1 unit.
+    Conservation {
+        deposited: 10,
+        withdrawn: 9,
+        refunded: 0,
+        remaining: 0,
+    }
+    .assert_holds();
+}
+```
