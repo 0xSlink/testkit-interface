@@ -173,6 +173,15 @@ const eventsFailureModes = [
   },
 ] as const;
 
+const eventIsolationExample = `let first = EventLog::capture(&env, || {
+    first_client.deposit(&sender, &250);
+});
+let second = EventLog::capture(&env, || {
+    second_client.deposit(&sender, &500);
+});
+first.for_contract(&first_id).assert_count(1);
+second.for_contract(&second_id).assert_count(1);`;
+
 const eventScenarioExamples = [
   {
     title: "Typed payload mismatch",
@@ -2163,6 +2172,8 @@ export default function App() {
                     ))}
                   </dl>
                   {renderModuleExample("events", "tests/events.rs", eventsExampleCode)}
+                  <h3>Cross-contract isolation</h3>
+                  <pre aria-label="event isolation example"><code>{eventIsolationExample}</code></pre>
                   <h3>Capture scenarios</h3>
                   <div className="scenario-list">
                     {eventScenarioExamples.map((scenario) => (
