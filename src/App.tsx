@@ -173,6 +173,21 @@ const eventsFailureModes = [
   },
 ] as const;
 
+const eventScenarioExamples = [
+  {
+    title: "Typed payload mismatch",
+    code: `// The payload type must match the value emitted by the contract.\nlog.assert_data::<i128>(&contract_id, 250);\n// A tuple or a different integer width fails with a useful diagnostic.`,
+  },
+  {
+    title: "Setup is outside the capture boundary",
+    code: `// Setup events are intentionally not included.\nclient.initialize(&admin);\nlet log = EventLog::capture(&env, || client.deposit(&sender, &250));`,
+  },
+  {
+    title: "Empty capture",
+    code: `let log = EventLog::capture(&env, || {\n    // no contract call, therefore no events\n});\nlog.assert_count(0);`,
+  },
+] as const;
+
 // Issue #33 — concise API overview for the core module
 const coreApiOverview = [
   {
@@ -2148,6 +2163,15 @@ export default function App() {
                     ))}
                   </dl>
                   {renderModuleExample("events", "tests/events.rs", eventsExampleCode)}
+                  <h3>Capture scenarios</h3>
+                  <div className="scenario-list">
+                    {eventScenarioExamples.map((scenario) => (
+                      <article key={scenario.title} className="scenario-card">
+                        <h4>{scenario.title}</h4>
+                        <pre><code>{scenario.code}</code></pre>
+                      </article>
+                    ))}
+                  </div>
                   <h3>Common failure modes</h3>
                   <ul>
                     {eventsFailureModes.map((mode) => (
