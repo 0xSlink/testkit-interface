@@ -561,6 +561,9 @@ interface CommandOptions {
   optionalArgOrder?: OptionalArgKey[];
 }
 
+const FN_REQUIRED_MESSAGE = "Function name is required.";
+const RAMP_REQUIRED_MESSAGE = "Ramp parameter is required.";
+
 interface SummaryRow {
   label: string;
   value: string;
@@ -1749,11 +1752,11 @@ export default function App() {
     }
     if (command === "limits") {
       if (!fn.trim()) {
-        setCopyValidationError("Function name is required.");
+        setCopyValidationError(FN_REQUIRED_MESSAGE);
         return;
       }
       if (!ramp.trim()) {
-        setCopyValidationError("Ramp parameter is required.");
+        setCopyValidationError(RAMP_REQUIRED_MESSAGE);
         return;
       }
     }
@@ -2523,7 +2526,6 @@ export default function App() {
             {filteredModules.length > 0 ? (
               <div className="module-grid" id="module-grid">
                 {filteredModules.map((mod, index) => (
- feat/issues-190-192-202-display-rhythm-theme
                   <article
                     key={mod.name}
                     className="module-card"
@@ -3140,11 +3142,13 @@ export default function App() {
                 <div className="field-with-clear">
                   <input
                     className={fieldClasses}
+                    id="limits-fn-input"
                     ref={fnInputRef}
                     value={fn}
                     onChange={(event) => { setFn(event.target.value); if (event.target.value.trim()) setCopyValidationError(""); }}
                     aria-label="Function"
                     aria-required="true"
+                    aria-invalid={validationError === FN_REQUIRED_MESSAGE || undefined}
                     aria-describedby="fn-help"
                   />
                   {fn && (
@@ -3174,11 +3178,13 @@ export default function App() {
                 <div className="field-with-clear">
                   <input
                     className={fieldClasses}
+                    id="limits-ramp-input"
                     ref={rampInputRef}
                     value={ramp}
                     onChange={(event) => { setRamp(event.target.value); if (event.target.value.trim()) setCopyValidationError(""); }}
                     aria-label="Ramp parameter"
                     aria-required="true"
+                    aria-invalid={validationError === RAMP_REQUIRED_MESSAGE || undefined}
                     aria-describedby="ramp-help"
                   />
                   {ramp && (
@@ -3315,7 +3321,19 @@ export default function App() {
           {/* #17 — clipboard failures and validation errors must be visible */}
           {validationError && (
             <p className="copy-error" data-testid="copy-error">
-              {validationError}
+              {command === "limits" && (validationError === FN_REQUIRED_MESSAGE || validationError === RAMP_REQUIRED_MESSAGE) ? (
+                <a
+                  href={validationError === FN_REQUIRED_MESSAGE ? "#limits-fn-input" : "#limits-ramp-input"}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    (validationError === FN_REQUIRED_MESSAGE ? fnInputRef : rampInputRef).current?.focus();
+                  }}
+                >
+                  {validationError}
+                </a>
+              ) : (
+                validationError
+              )}
             </p>
           )}
 
