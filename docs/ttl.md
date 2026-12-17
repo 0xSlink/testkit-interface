@@ -293,3 +293,17 @@ fn extending_one_key_leaves_second_key_on_original_expiry_schedule() {
 ```
 
 > **Regression check (before vs. after):** Wrapping `assert_bumps_ttl` for `key_extended` inside `assert_ttl_unchanged` for `key_untouched` guarantees that a contract storing both keys inside `StorageKind::Instance` (or extending both keys by mistake) fails immediately instead of silently coupling their lifetimes.
+
+## Failure modes: symptoms and fixes (#46)
+
+Each entry gives the symptom a test shows, then the fix. Quoted messages come from this file; the exact Rust output may differ in wording. The repo has no Rust code, so these notes are for the Rust `soroban_testkit::ttl` module.
+
+- **Symptom:** `ttl_of` panics. **Fix:** Write the entry first, using the same `StorageKind` it was written with, and read the TTL before calling `expire()` or advancing the ledger too far.
+- **Symptom:** `assert_bumps_ttl` fails with "expected the call to extend the TTL beyond X, but it was Y afterward". **Fix:** Call the contract method that extends the TTL, not one that only reads the entry. If the TTL is already at `max_entry_ttl`, there is no headroom; check it with `ttl_of` first.
+- **Symptom:** `assert_survives_expiry` fails with "expected the contract to survive ... expiry gracefully, but it panicked". **Fix:** Replace `.unwrap()` on missing values in the contract read path with `unwrap_or(default)`, `has(key)`, or `Option` handling.
+- **Symptom:** `assert_survives_expiry` passes, but the store was already empty before the check. **Fix:** Do not advance the ledger first. The helper calls `expire(kind)` itself.
+- **Symptom:** A `Temporary` entry disappears much sooner than the test expects. **Fix:** Temporary storage has a default TTL of about 100 days, against about 6 months for Persistent. Use the `StorageKind` the contract actually uses.
+- **Symptom:** Different keys report the same TTL under `StorageKind::Instance`. **Fix:** Instance storage has one TTL per contract. Use `StorageKind::Persistent` or `Temporary` for per-key lifetimes.
+- **Symptom:** An entry is still readable at the point a test expects it to be gone. **Fix:** `ttl_of == 0` is the last live ledger, so advance `initial_ttl + 1` ledgers before checking for expiry, not `initial_ttl`.
+- **Symptom:** A TTL extension that is too small still passes `assert_bumps_ttl`, which only checks that the TTL increased. **Fix:** Use `assert_bumps_ttl_by_at_least` with the minimum you expect. It fails with "expected the call to extend ... by at least N" when the extension is smaller.
+- **Symptom:** Expected TTL values are off by a small amount. **Fix:** TTLs are ledger counts, not seconds. Convert time-based expectations to ledgers before asserting.
