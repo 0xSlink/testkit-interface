@@ -37,6 +37,44 @@ export interface ConfigPreset {
   options: Partial<CommandOptions>;
 }
 
+export interface SavedPreset {
+  name: string;
+  options: Partial<CommandOptions>;
+  savedAt: string;
+}
+
+export interface PresetBundle {
+  version: 1;
+  presets: SavedPreset[];
+}
+
+export function restorePreset(preset: SavedPreset): Partial<CommandOptions> {
+  return { ...preset.options };
+}
+
+export function exportPresetBundle(presets: SavedPreset[]): string {
+  return JSON.stringify({ version: 1, presets }, null, 2);
+}
+
+export function importPresetBundle(raw: string, existingNames: Iterable<string> = []): SavedPreset[] {
+  const parsed: unknown = JSON.parse(raw);
+  if (!parsed || typeof parsed !== "object" || (parsed as PresetBundle).version !== 1 || !Array.isArray((parsed as PresetBundle).presets)) {
+    throw new Error("Unsupported preset bundle");
+  }
+  const names = new Set(existingNames);
+  return (parsed as PresetBundle).presets.map((preset) => {
+    if (!preset || typeof preset.name !== "string" || !preset.options || typeof preset.options !== "object") {
+      throw new Error("Invalid preset in bundle");
+    }
+    const base = preset.name;
+    let name = base;
+    let suffix = 2;
+    while (names.has(name)) name = `${base} (${suffix++})`;
+    names.add(name);
+    return { ...preset, name };
+  });
+}
+
 export const configPresets: ConfigPreset[] = [
   {
     name: "monorepo-contracts",
@@ -911,6 +949,20 @@ export const installationSteps: readonly InstallStep[] = [
     command: "soroban-testkit coverage . --format html --open",
   },
 ];
+
+export interface InstallationVerificationSummary {
+  verified: number;
+  total: number;
+  ready: boolean;
+  missing: string[];
+}
+
+export function summarizeInstallationVerification(
+  checks: ReadonlyArray<{ label: string; checked: boolean }>,
+): InstallationVerificationSummary {
+  const missing = checks.filter((check) => !check.checked).map((check) => check.label);
+  return { verified: checks.length - missing.length, total: checks.length, ready: missing.length === 0, missing };
+}
 
 export interface LocalFileGuide {
   command: CommandName;
