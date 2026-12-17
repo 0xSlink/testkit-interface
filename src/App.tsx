@@ -12,6 +12,12 @@ import {
   type ModuleCategory,
   type OptionalArgKey,
   localFileGuides,
+  installationInstructionsMarkdown,
+  installationStepsForPlatform,
+  installationTroubleshooting,
+  cliCompatibility,
+  filterCompatibilityRows,
+  type HostPlatform,
 } from "./testkit";
 import { copyToClipboard } from "./clipboard";
 import { CORE_REPO_URL, INSTALL_GUIDE_URL, INTERFACE_REPO_URL } from "./links";
@@ -1061,6 +1067,8 @@ export default function App() {
   }, [auditGuideOpen]);
   const [checkedPrerequisites, setCheckedPrerequisites] = useState<Record<string, boolean>>({});
   const [installFaqOpen, setInstallFaqOpen] = useState(false);
+  const [hostPlatform, setHostPlatform] = useState<HostPlatform>("linux");
+  const [compatibilityWorkflow, setCompatibilityWorkflow] = useState<CommandName | "all">("all");
   const [auditWarningsGuideOpen, setAuditWarningsGuideOpen] = useState(false);
   const [limitsInterpretationGuideOpen, setLimitsInterpretationGuideOpen] = useState(false);
   // Issue #85: Prerequisites checklist for limits workflow
@@ -1521,6 +1529,19 @@ export default function App() {
     }
   };
 
+  const downloadInstallationMarkdown = () => {
+    const blob = new Blob([installationInstructionsMarkdown(hostPlatform)], { type: "text/markdown" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `soroban-testkit-install-${hostPlatform}.md`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+    URL.revokeObjectURL(url);
+    announce("Installation instructions downloaded as Markdown", SHORT_FEEDBACK_MS);
+  };
+
   const copyModuleExample = async (moduleName: string, exampleCode: string) => {
     try {
       await copyToClipboard(exampleCode);
@@ -1931,6 +1952,31 @@ export default function App() {
             contract tests deterministic and offline.
           </p>
         </header>
+        <div className="install-platform-controls" aria-labelledby="install-platform-label">
+          <label id="install-platform-label" htmlFor="install-platform">Host platform</label>
+          <select
+            id="install-platform"
+            value={hostPlatform}
+            onChange={(event) => setHostPlatform(event.target.value as HostPlatform)}
+          >
+            <option value="linux">Linux</option>
+            <option value="macos">macOS</option>
+            <option value="windows">Windows</option>
+          </select>
+          <button type="button" className="button secondary" onClick={downloadInstallationMarkdown}>
+            Download Markdown instructions
+          </button>
+        </div>
+        <ol className="install-steps platform-install-steps" aria-label={`${hostPlatform} setup steps`}>
+          {installationStepsForPlatform(hostPlatform).map((step, index) => (
+            <li key={step.title} className="install-step">
+              <span className="install-step-number" aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
+              <h3>{step.title}</h3>
+              <p>{step.description}</p>
+              <div className="install-command"><code>{step.command}</code></div>
+            </li>
+          ))}
+        </ol>
         <ol className="install-steps">
           {installationSteps.map((step, index) => (
             <li key={step.title} className="install-step">
@@ -1952,6 +1998,33 @@ export default function App() {
             </li>
           ))}
         </ol>
+        <div className="compatibility-panel" aria-labelledby="compatibility-heading">
+          <h3 id="compatibility-heading">CLI compatibility</h3>
+          <label htmlFor="compatibility-workflow">Show rows for</label>
+          <select
+            id="compatibility-workflow"
+            value={compatibilityWorkflow}
+            onChange={(event) => setCompatibilityWorkflow(event.target.value as CommandName | "all")}
+          >
+            <option value="all">All workflows</option>
+            <option value="coverage">Coverage</option>
+            <option value="limits">Limits</option>
+            <option value="audit">Audit</option>
+          </select>
+          <div className="compatibility-table-wrap">
+            <table>
+              <caption className="sr-only">CLI versions filtered by workflow</caption>
+              <thead><tr><th>Version</th><th>Soroban SDK</th><th>Stellar CLI</th><th>Status</th></tr></thead>
+              <tbody>
+                {filterCompatibilityRows(cliCompatibility, compatibilityWorkflow).map((row) => (
+                  <tr key={row.version}>
+                    <td><code>{row.version}</code></td><td>{row.sorobanSdk}</td><td>{row.stellarCli}</td><td>{row.status}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
         <aside className="install-guide" aria-labelledby="install-guide-heading">
           <h3 id="install-guide-heading">Full installation instructions</h3>
           <p>
@@ -3858,6 +3931,7 @@ export default function App() {
                   Use the report to prioritize untested edge cases before shipping a contract update.
                 </li>
               </ol>
+
             </div>
           )}
         </article>
@@ -4041,6 +4115,14 @@ export default function App() {
           </div>
           {installFaqOpen && (
             <div id="install-faq-panel" className="guide-panel">
+              {installationTroubleshooting.map((entry) => (
+                <div key={entry.title} className="install-troubleshooting">
+                  <h4>{entry.title}</h4>
+                  <p><strong>Cause:</strong> {entry.cause}</p>
+                  <p><strong>Solution:</strong> {entry.solution}</p>
+                  {entry.command && <code>{entry.command}</code>}
+                </div>
+              ))}
               <h4>cargo install fails with "failed to compile"</h4>
               <p><strong>Cause:</strong> Outdated Rust toolchain or missing system dependencies.</p>
               <p><strong>Solution:</strong></p>
