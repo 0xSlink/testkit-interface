@@ -1023,6 +1023,13 @@ export const installationSteps: readonly InstallStep[] = [
   },
 ];
 
+/** Short path for developers who already have Rust and cargo installed (#527). */
+export const existingRustInstallationSteps: readonly InstallStep[] = [
+  { title: "Add the WebAssembly target", description: "Use your existing rustup toolchain.", command: "rustup target add wasm32v1-none" },
+  { title: "Install the Testkit CLI", description: "Install the command without reinstalling Rust.", command: "cargo install soroban-testkit-cli --locked" },
+  { title: "Verify", description: "Confirm the CLI is available on your PATH.", command: "soroban-testkit --help" },
+];
+
 export interface InstallationVerificationSummary {
   verified: number;
   total: number;

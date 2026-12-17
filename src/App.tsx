@@ -18,6 +18,12 @@ import {
   cliCompatibility,
   filterCompatibilityRows,
   type HostPlatform,
+  configPresets,
+  exportPresetBundle,
+  importPresetBundle,
+  restorePreset,
+  type SavedPreset,
+  existingRustInstallationSteps,
 } from "./testkit";
 import { copyToClipboard } from "./clipboard";
 import { CORE_REPO_URL, INSTALL_GUIDE_URL, INTERFACE_REPO_URL } from "./links";
@@ -32,11 +38,9 @@ const navSections = [
   { id: "limits-reference", label: "Limits reference" },
 ] as const;
 const navSectionIds = navSections.map((section) => section.id);
- fix/command-shell-mobile-tabs-copy-12-15
 const commandNames = ["coverage", "limits", "audit"] as const;
 
 const COPY_COMMENTS_PREFERENCE_KEY = "testkit.copy-with-comments";
- main
 
 // Which CLI workflows are most useful for each module (#130). Keyed by module
 // name so adding a module without a mapping fails type-checking.
@@ -1015,6 +1019,8 @@ export default function App() {
   });
   // Issue #143: Command history for restore functionality
   const [commandHistory, setCommandHistory] = useState<CommandOptions[]>([]);
+  const [savedPresets, setSavedPresets] = useState<SavedPreset[]>(() => configPresets.map((preset) => ({ ...preset, savedAt: new Date().toISOString() })));
+  const [selectedPresetNames, setSelectedPresetNames] = useState<string[]>([]);
   const [moduleFilter, setModuleFilter] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<ModuleCategory | null>(null);
   const [selectedModule, setSelectedModule] = useState<string | null>(null);
@@ -1024,13 +1030,11 @@ export default function App() {
   const moduleSearchRef = useRef<HTMLInputElement>(null);
   // #101 — focus the command section heading after a mode switch
   const commandHeadingRef = useRef<HTMLHeadingElement>(null);
- fix/command-shell-mobile-tabs-copy-12-15
   const commandKeyboardSelectionRef = useRef(false);
 
   // Stable focus targets when the history panel or its controls unmount (#343).
   const historyToggleRef = useRef<HTMLButtonElement>(null);
   const copyButtonRef = useRef<HTMLButtonElement>(null);
- main
 
   // #567 — the Clear button unmounts as soon as the filter is empty, which
   // would drop keyboard focus to <body>. Clear only the search text (unlike
@@ -1218,6 +1222,39 @@ export default function App() {
     setOpenFlagExplanation(null);
     resetForCommandChange();
     setAnnouncement(`Active command: ${next}`);
+  };
+
+  const applyPreset = (preset: SavedPreset) => {
+    const values = restorePreset(preset);
+    if (values.command) setCommand(values.command);
+    if (values.path !== undefined) setPath(values.path);
+    if (values.format !== undefined) setFormat(values.format);
+    if (values.open !== undefined) setOpen(values.open);
+    if (values.fn !== undefined) setFn(values.fn);
+    if (values.ramp !== undefined) setRamp(values.ramp);
+    if (values.strict !== undefined) setStrict(values.strict);
+    announce(`Preset ${preset.name} applied`);
+  };
+
+  const movePreset = (index: number, direction: -1 | 1) => {
+    const target = index + direction;
+    if (target < 0 || target >= savedPresets.length) return;
+    setSavedPresets((current) => {
+      const next = [...current];
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
+    });
+  };
+
+  const exportSelectedPresets = () => {
+    const selected = savedPresets.filter((preset) => selectedPresetNames.includes(preset.name));
+    const blob = new Blob([exportPresetBundle(selected.length ? selected : savedPresets)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "soroban-testkit-presets.json";
+    anchor.click();
+    URL.revokeObjectURL(url);
   };
 
   const options = useMemo<CommandOptions>(
@@ -1952,6 +1989,17 @@ export default function App() {
             contract tests deterministic and offline.
           </p>
         </header>
+        <aside className="install-guide existing-rust-path" aria-labelledby="existing-rust-heading">
+          <h3 id="existing-rust-heading">Already use Rust?</h3>
+          <p>Skip the toolchain setup and install only the target and Testkit CLI.</p>
+          <ol className="install-steps compact-install-steps">
+            {existingRustInstallationSteps.map((step) => (
+              <li key={step.title} className="install-step">
+                <h4>{step.title}</h4><p>{step.description}</p><code>{step.command}</code>
+              </li>
+            ))}
+          </ol>
+        </aside>
         <div className="install-platform-controls" aria-labelledby="install-platform-label">
           <label id="install-platform-label" htmlFor="install-platform">Host platform</label>
           <select
@@ -2641,8 +2689,6 @@ export default function App() {
                     aria-label={`Module ${mod.name}: ${mod.description}`}
                   >
 
-                  <article key={mod.name} className="module-card" aria-labelledby={`module-heading-${mod.name}`}>
- main
                     <button
                       type="button"
                       className="module-card-select"
@@ -3020,13 +3066,9 @@ export default function App() {
                 aria-controls="command-workbench-panel"
                 tabIndex={command === name ? 0 : -1}
                 className={command === name ? "active" : ""}
- fix/command-shell-mobile-tabs-copy-12-15
-                onClick={() => setCommand(name)}
-                onKeyDown={(event) => handleCommandTabKeyDown(event, index)}
-
                 onClick={() => changeCommand(name)}
+                onKeyDown={(event) => handleCommandTabKeyDown(event, index)}
                 aria-pressed={command === name}
- main
               >
                 {name}
               </button>
@@ -3058,6 +3100,41 @@ export default function App() {
               Restore previous ({commandHistory.length})
             </button>
           </div>
+          <section className="preset-panel" aria-labelledby="preset-heading">
+            <div className="preset-panel-header">
+              <div><h3 id="preset-heading">Project presets</h3><p>Restore a saved configuration or reorder your workflow presets.</p></div>
+              <button type="button" className="button secondary" onClick={exportSelectedPresets}>Export selected</button>
+            </div>
+            <ol className="preset-list">
+              {savedPresets.map((preset, index) => {
+                const differs = preset.options.command !== command;
+                const selected = selectedPresetNames.includes(preset.name);
+                return <li key={preset.name} className={`preset-item${differs ? " preset-differs" : ""}`}>
+                  <label>
+                    <input type="checkbox" checked={selected} onChange={() => setSelectedPresetNames((names) => selected ? names.filter((name) => name !== preset.name) : [...names, preset.name])} />
+                    <span>{preset.name}</span>
+                    {differs && <span className="preset-badge">different workflow</span>}
+                  </label>
+                  <button type="button" className="button secondary" onClick={() => applyPreset(preset)}>Restore</button>
+                  <button type="button" className="icon-button" aria-label={`Move ${preset.name} up`} disabled={index === 0} onClick={() => movePreset(index, -1)}>↑</button>
+                  <button type="button" className="icon-button" aria-label={`Move ${preset.name} down`} disabled={index === savedPresets.length - 1} onClick={() => movePreset(index, 1)}>↓</button>
+                </li>;
+              })}
+            </ol>
+            <label className="preset-import">Import bundle
+              <input type="file" accept="application/json,.json" onChange={async (event) => {
+                const file = event.target.files?.[0];
+                if (!file) return;
+                try {
+                  const imported = importPresetBundle(await file.text(), savedPresets.map((preset) => preset.name));
+                  setSavedPresets((current) => [...current, ...imported]);
+                  announce(`${imported.length} presets imported`);
+                } catch { announce("Could not import that preset bundle"); }
+                event.currentTarget.value = "";
+              }}
+              />
+            </label>
+          </section>
 
           <section
             className="summary-card"
