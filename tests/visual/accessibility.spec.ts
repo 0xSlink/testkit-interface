@@ -604,3 +604,43 @@ test.describe("Hidden comparison fields focus guard (#570)", () => {
     expect(enteredComparison).toBe(false);
   });
 });
+
+test.describe("Module search clear keeps keyboard focus (#567)", () => {
+  test("clearing a populated filter from the keyboard leaves the search field ready for typing", async ({ page }) => {
+    await page.goto("/");
+    const search = page.getByRole("searchbox", { name: "Search modules by name or description" });
+
+    // Initial state: a populated filter that narrows the list to one module.
+    await search.fill("ledger");
+    await expect(page.getByRole("heading", { name: "ledger", level: 3 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "core", level: 3 })).toHaveCount(0);
+
+    // Action: reach the Clear control with the keyboard and activate it.
+    await page.keyboard.press("Tab");
+    const clear = page.getByRole("button", { name: "Clear module search" });
+    await expect(clear).toBeFocused();
+    await page.keyboard.press("Enter");
+
+    // The control unmounts with the empty filter; focus must move to the
+    // search field instead of falling back to <body>.
+    await expect(clear).toHaveCount(0);
+    await expect(search).toBeFocused();
+    expect(await page.evaluate(() => document.activeElement?.id)).toBe("module-search");
+    await expect(search).toHaveValue("");
+    await expect(search).toHaveAccessibleName("Search modules by name or description");
+    await expect(page.getByRole("heading", { name: "core", level: 3 })).toBeVisible();
+
+    // Typing resumes immediately, with no click or extra Tab.
+    await page.keyboard.type("tok");
+    await expect(search).toHaveValue("tok");
+    await expect(page.getByRole("heading", { name: "tokens", level: 3 })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Clear module search" })).toBeVisible();
+
+    // The same holds when the Clear control is activated with Space.
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: "Clear module search" })).toBeFocused();
+    await page.keyboard.press("Space");
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue("");
+  });
+});

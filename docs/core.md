@@ -38,7 +38,7 @@ Run `cargo test` in your contract crate to confirm the setup. This walkthrough w
 
 **Cause:** The target timestamp is earlier than `env.now()`; the mock ledger clock cannot move backwards.
 
-**Solution:** Compute targets from `env.now()`, or handle the `Err` returned by `try_warp_to` and leave the clock unchanged.
+**Solution:** Compute targets from `env.now()`, or handle the `Err` returned by `try_warp_to`. The clock is left unchanged, so the same environment can keep advancing. See [Recover from a rejected time warp](#recover-from-a-rejected-time-warp).
 
 ### Why did an `advance` call overflow ledger arithmetic?
 
@@ -50,7 +50,7 @@ Run `cargo test` in your contract crate to confirm the setup. This walkthrough w
 
 **Cause:** `reset()` discards all state, so handles created before the reset still point at the old environment.
 
-**Solution:** Recreate addresses, clients, and `Env` handles after calling `reset()`.
+**Solution:** Recreate addresses, clients, and `Env` handles after calling `reset()`. See [Rebuild a fixture after `reset()`](#rebuild-a-fixture-after-reset).
 
 ## Common failure modes
 
@@ -110,6 +110,202 @@ fn failed_warp_leaves_the_clock_unchanged() {
 ```
 
 The example uses only functions that appear in the crate source: `TestEnv::new`, `TestEnv::with_seed`, `address`, `now`, `advance_hours`, and `try_warp_to`. The example has not been compiled here.
+
+## Fixture recipes
+
+The three recipes below share one small contract and one set of imports. Put this block at the top of a test file such as `tests/fixtures.rs`, then paste any of the recipes under it. It needs `soroban-sdk` as a dev-dependency with the `testutils` feature, next to `soroban-testkit`:
+
+```rust
+use soroban_sdk::{contract, contractimpl, symbol_short, Address, Env};
+use soroban_testkit::core::{TestEnv, TestkitError};
+
+#[contract]
+pub struct Counter;
+
+#[contractimpl]
+impl Counter {
+    pub fn init(env: Env, owner: Address, start: u32) {
+        env.storage().instance().set(&symbol_short!("owner"), &owner);
+        env.storage().instance().set(&symbol_short!("count"), &start);
+    }
+
+    pub fn increment(env: Env, by: u32) -> u32 {
+        let count: u32 = env.storage().instance().get(&symbol_short!("count")).unwrap_or(0);
+        let next = count + by;
+        env.storage().instance().set(&symbol_short!("count"), &next);
+        next
+    }
+
+    pub fn count(env: Env) -> u32 {
+        env.storage().instance().get(&symbol_short!("count")).unwrap_or(0)
+    }
+
+    pub fn owner(env: Env) -> Address {
+        env.storage().instance().get(&symbol_short!("owner")).unwrap()
+    }
+}
+```
+
+### Rebuild a fixture after `reset()`
+
+`reset()` takes `&mut self` and swaps in a brand-new `soroban_sdk::Env`. Registered contracts, addresses, and clients from before the reset belong to the discarded environment. The compiler enforces part of this: a `CounterClient` borrows `env`, so it must go out of scope before `env.reset()` compiles. Addresses and contract IDs are owned `Address` values, so they do compile after the reset. They are still object handles into the discarded host, though. Passing one to the new environment panics with `HostError: Error(Value, InvalidInput)`, and the diagnostic log says `unknown object reference`.
+
+To rebuild, generate fresh addresses, register the contract again, and build a new client from the new `env.env()`:
+
+```rust
+#[test]
+fn fixture_is_rebuilt_after_reset() {
+    // Initial values: seed 7, counter starts at 10, clock at its starting ledger.
+    let mut env = TestEnv::with_seed(7);
+    let start_time = env.now();
+    let first_owner = env.address();
+    let first_id = env.env().register(Counter, ());
+    {
+        let client = CounterClient::new(env.env(), &first_id);
+        client.init(&first_owner, &10);
+        assert_eq!(client.increment(&5), 15);
+    } // The client borrows `env`, so it is dropped here, before `reset()`.
+    env.advance_hours(1);
+
+    // Action: reset the environment.
+    env.reset();
+
+    // Rebuild: fresh addresses, a fresh registration, and a fresh client.
+    let owner = env.address();
+    let id = env.env().register(Counter, ());
+    let client = CounterClient::new(env.env(), &id);
+    client.init(&owner, &10);
+
+    // The replacement fixture works and starts from the initial values again.
+    assert_eq!(env.now(), start_time);
+    assert_eq!(client.count(), 10);
+    assert_eq!(client.owner(), owner);
+    assert_eq!(client.increment(&5), 15);
+    assert_eq!(client.count(), 15);
+}
+```
+
+Before the fix, a test that reuses a handle from before the reset fails like this:
+
+```rust
+#[test]
+#[should_panic(expected = "InvalidInput")]
+fn stale_contract_id_is_rejected_after_reset() {
+    let mut env = TestEnv::with_seed(7);
+    let stale_id = env.env().register(Counter, ());
+
+    env.reset();
+
+    // The ID belongs to the discarded host, so the new host rejects it.
+    CounterClient::new(env.env(), &stale_id).count();
+}
+```
+
+Because the seed is kept, `env.address()` after the reset issues the same sequence of addresses as a new `TestEnv::with_seed(7)` would. Those values are equal, but they are new handles in the new host. Use them, not the old ones.
+
+### Recover from a rejected time warp
+
+`try_warp_to` returns `Err(TestkitError::Misuse(..))` when the target is earlier than `env.now()`. The clock does not move, so the same environment can keep going. Inspect the error by its stable code and variant, not by its full message, and then make a valid advance:
+
+```rust
+#[test]
+fn rejected_warp_leaves_a_usable_clock() {
+    // Initial values: a 5-second close interval, clock warped to t = 1_000.
+    let env = TestEnv::with_seed(1).with_ledger_close_interval(5);
+    env.warp_to(1_000);
+    let (now, sequence) = (env.now(), env.sequence());
+    assert_eq!(now, 1_000);
+
+    // Action: try to warp one second into the past.
+    let err = env.try_warp_to(999).unwrap_err();
+
+    // The error is a misuse, classified by a stable code.
+    assert!(matches!(err, TestkitError::Misuse(_)));
+    assert_eq!(err.code(), "TESTKIT_MISUSE");
+    assert!(err.to_string().contains("cannot run backwards"));
+
+    // The clock is unchanged by the rejected warp.
+    assert_eq!((env.now(), env.sequence()), (now, sequence));
+
+    // Recovery: a valid warp forward still works. 60 seconds is 12 ledgers of 5 seconds.
+    env.try_warp_to(1_060).expect("a forward warp is accepted");
+    assert_eq!(env.now(), 1_060);
+    assert_eq!(env.sequence(), sequence + 12);
+
+    // A warp to the current time is accepted and changes nothing.
+    assert!(env.try_warp_to(1_060).is_ok());
+    assert_eq!(env.now(), 1_060);
+}
+```
+
+### Share a fixture constructor between tests
+
+Put setup in one helper that returns the `TestEnv` together with the identifiers it registered. Return the IDs, not a client: a client borrows the environment, so it cannot be stored in the same struct. Build the client on demand instead. Each call to the helper creates its own `TestEnv`, so tests that share the helper never share state.
+
+```rust
+struct CounterFixture {
+    env: TestEnv,
+    owner: Address,
+    counter_id: Address,
+}
+
+impl CounterFixture {
+    fn client(&self) -> CounterClient<'_> {
+        CounterClient::new(self.env.env(), &self.counter_id)
+    }
+}
+
+/// One place to build the environment, the owner, and the registered contract.
+fn counter_fixture(start: u32) -> CounterFixture {
+    let env = TestEnv::with_seed(42);
+    let owner = env.address();
+    let counter_id = env.env().register(Counter, ());
+    CounterClient::new(env.env(), &counter_id).init(&owner, &start);
+    CounterFixture { env, owner, counter_id }
+}
+
+#[test]
+fn increment_adds_to_the_starting_count() {
+    // Initial values: counter starts at 10.
+    let fx = counter_fixture(10);
+    assert_eq!(fx.client().count(), 10);
+
+    // Action: increment twice.
+    fx.client().increment(&3);
+    fx.client().increment(&4);
+
+    // Assertions: the count and owner come from this fixture only.
+    assert_eq!(fx.client().count(), 17);
+    assert_eq!(fx.client().owner(), fx.owner);
+}
+
+#[test]
+fn time_moves_without_touching_the_count() {
+    // Initial values: counter starts at 10, in a fresh environment.
+    let fx = counter_fixture(10);
+    let start = fx.env.now();
+
+    // Action: advance the clock by one hour.
+    fx.env.advance_hours(1);
+
+    // Assertions: no increment from the other test is visible here.
+    assert_eq!(fx.env.now(), start + 3_600);
+    assert_eq!(fx.client().count(), 10);
+}
+
+#[test]
+fn two_fixtures_are_isolated() {
+    // Regression check: mutating one fixture never changes another.
+    let a = counter_fixture(10);
+    let b = counter_fixture(10);
+    a.client().increment(&5);
+    a.env.advance_hours(2);
+
+    assert_eq!(a.client().count(), 15);
+    assert_eq!(b.client().count(), 10);
+    assert_eq!(b.env.now() + 7_200, a.env.now());
+}
+```
 
 ## Known considerations
 
