@@ -44,6 +44,17 @@ Comprehensive component testing ensures complete coverage of interactive command
 - **Audit Workflow**: Component tests verifying strict mode toggling (`--strict`), contract source paths, and spaces in path arguments.
 - **Workflow Switching**: Component tests ensuring instantaneous tab state changes, workflow description synchronization, dynamic mounting/unmounting of workflow-specific inputs, and seamless clipboard command generation.
 
+## Ledger quick start (#44)
+
+The repo has no ledger code module. This walkthrough uses the `ledger` card in the module list, the closest match in `src/App.tsx` and `src/testkit.ts`. It needs only the keyboard.
+
+1. Press `/` to move focus to the module search. The key does nothing while focus is already in a text field.
+2. Type `ledger`. The list filters to the ledger card, described as "Time, sequence, and clock control".
+3. Press `Tab` to reach **Show ledger module summary**, then press `Enter` or `Space`. The panel lists the testing concerns: time manipulation and deterministic execution. With focus inside the panel, press `Escape` to close it and return focus to the button.
+4. Press `Tab` to **View details for ledger module**, then press `Enter`. The detail page shows version and compatibility notes and known considerations for the ledger.
+5. Press `Tab` to **Back to all modules**, then press `Enter`.
+6. The ledger card links to the audit workflow. Press `Ctrl+Shift+A` (or `Cmd+Shift+A` on macOS) to jump to the audit command output panel.
+
 ## Development
 
 ```sh
