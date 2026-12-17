@@ -158,3 +158,99 @@ test.describe("landscape phone command form overflow (#333)", () => {
     });
   }
 });
+
+test.describe("flag explanations viewport containment (#575)", () => {
+  test("keeps the rightmost flag explanation inside the 375px viewport", async ({ page }) => {
+    const viewport = { width: 375, height: 800 };
+    await page.setViewportSize(viewport);
+    await page.goto("/");
+    await page.evaluate(() => document.fonts.ready);
+
+    const toggles = page.locator("#commands .flag-explanation-toggle");
+    const count = await toggles.count();
+    expect(count, `expected flag explanation toggles at ${viewport.width}x${viewport.height}`).toBeGreaterThan(0);
+
+    let rightmostIndex = 0;
+    let maxRight = -Infinity;
+    for (let i = 0; i < count; i += 1) {
+      const box = await toggles.nth(i).boundingBox();
+      if (box && box.x + box.width > maxRight) {
+        maxRight = box.x + box.width;
+        rightmostIndex = i;
+      }
+    }
+
+    const rightmostToggle = toggles.nth(rightmostIndex);
+    await rightmostToggle.click();
+    await expect(rightmostToggle).toHaveAttribute("aria-expanded", "true");
+
+    const popoverId = await rightmostToggle.getAttribute("aria-controls");
+    expect(popoverId).toBeTruthy();
+    const popover = page.locator(`#${popoverId}`);
+    await expect(popover).toBeVisible();
+
+    const geometry = await popover.evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      return {
+        left: rect.left,
+        right: rect.right,
+        viewportWidth: document.documentElement.clientWidth,
+        scrollWidth: document.documentElement.scrollWidth,
+      };
+    });
+
+    expect(
+      geometry.left,
+      `flag explanation overflowed left edge at ${viewport.width}x${viewport.height}`,
+    ).toBeGreaterThanOrEqual(0);
+    expect(
+      geometry.right,
+      `flag explanation overflowed right edge at ${viewport.width}x${viewport.height}`,
+    ).toBeLessThanOrEqual(viewport.width + 0.5);
+    expect(
+      geometry.scrollWidth,
+      `document widened horizontally at ${viewport.width}x${viewport.height}`,
+    ).toBeLessThanOrEqual(geometry.viewportWidth);
+  });
+});
+
+test.describe("anchored module headings under sticky navigation (#576)", () => {
+  for (const viewport of [
+    { width: 1280, height: 800 },
+    { width: 375, height: 800 },
+  ]) {
+    test(`keeps anchored module heading clear of sticky nav at ${viewport.width}x${viewport.height}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(viewport);
+      await page.goto("/");
+      await page.evaluate(() => document.fonts.ready);
+
+      await page.evaluate(() => {
+        window.location.hash = "#module-heading-tokens";
+        document.getElementById("module-heading-tokens")?.scrollIntoView({ behavior: "instant", block: "start" });
+      });
+
+      const report = await page.evaluate(() => {
+        const nav = document.querySelector("main > nav");
+        const heading = document.getElementById("module-heading-tokens");
+        if (!nav || !heading) throw new Error("Missing sticky nav or module heading");
+        return {
+          navPosition: getComputedStyle(nav).position,
+          navBottom: nav.getBoundingClientRect().bottom,
+          headingTop: heading.getBoundingClientRect().top,
+        };
+      });
+
+      expect(report.navPosition, `sticky nav position at ${viewport.width}x${viewport.height}`).toBe("sticky");
+      expect(
+        report.headingTop,
+        `anchored heading failed to scroll near top at ${viewport.width}x${viewport.height}`,
+      ).toBeLessThan(300);
+      expect(
+        report.headingTop,
+        `module heading top (${report.headingTop}) must clear sticky nav bottom (${report.navBottom}) at ${viewport.width}x${viewport.height}`,
+      ).toBeGreaterThanOrEqual(report.navBottom - 0.5);
+    });
+  }
+});

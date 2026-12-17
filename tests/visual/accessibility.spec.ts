@@ -209,7 +209,6 @@ test.describe("focus return (#111)", () => {
   }
 });
 
- fix/command-shell-mobile-tabs-copy-12-15
 // Issue #13: the mobile menu must open immediately below the navigation at
 // 320px and remain keyboard-operable even with a short viewport.
 test("mobile navigation remains reachable on a narrow short screen (#13)", async ({ page }) => {
@@ -235,6 +234,7 @@ test("mobile navigation remains reachable on a narrow short screen (#13)", async
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
   await expect(menuToggle).toBeFocused();
+});
 
 // Issue #330 — DOM/tab order must match the visual left-to-right switcher order
 test.describe("workflow switcher order (#330)", () => {
@@ -533,5 +533,74 @@ test.describe("Required vs Optional badge contrast (#265)", () => {
       await expect(page.locator('input[aria-required="true"]').first()).toHaveAttribute("aria-required", "true");
     });
   }
- main
+});
+
+test.describe("Module example collapse focus guard (#569)", () => {
+  test("collapsing an expanded module example via keyboard keeps focus on its disclosure control", async ({ page }) => {
+    await page.goto("/");
+
+    const moduleToggle = page.getByRole("button", { name: "Show core module summary" });
+    await moduleToggle.focus();
+    await page.keyboard.press("Enter");
+    const moduleCollapse = page.getByRole("button", { name: "Hide core module summary" });
+    await expect(moduleCollapse).toHaveAttribute("aria-expanded", "true");
+    await expect(page.locator("#module-details-core")).toBeVisible();
+
+    await page.keyboard.press("Enter");
+    await expect(moduleToggle).toHaveAttribute("aria-expanded", "false");
+    await expect(page.locator("#module-details-core")).toBeHidden();
+    await expect(moduleToggle).toBeFocused();
+
+    const examplesToggle = page
+      .locator("article.guide-card", { hasText: "Coverage workflow: Ready-to-run examples" })
+      .locator("button.guide-toggle");
+    await examplesToggle.focus();
+    await page.keyboard.press("Enter");
+    await expect(examplesToggle).toHaveAttribute("aria-expanded", "true");
+    await expect(page.locator("#coverage-examples-guide-panel")).toBeVisible();
+
+    await page.keyboard.press("Enter");
+    await expect(examplesToggle).toHaveAttribute("aria-expanded", "false");
+    await expect(page.locator("#coverage-examples-guide-panel")).toBeHidden();
+    await expect(examplesToggle).toBeFocused();
+  });
+});
+
+test.describe("Hidden comparison fields focus guard (#570)", () => {
+  test("closing comparison mode prevents keyboard Tab from entering Configuration B", async ({ page }) => {
+    await page.goto("/");
+
+    const compareToggle = page.getByRole("button", { name: "Compare two configurations" });
+    await compareToggle.focus();
+    await page.keyboard.press("Enter");
+
+    await expect(compareToggle).toHaveAttribute("aria-expanded", "true");
+    const comparisonPanel = page.locator("#comparison-panel");
+    await expect(comparisonPanel).toBeVisible();
+    await expect(comparisonPanel.locator("fieldset.comparison-config legend")).toHaveText("Configuration B");
+
+    await compareToggle.focus();
+    await page.keyboard.press("Enter");
+
+    await expect(compareToggle).toHaveAttribute("aria-expanded", "false");
+    await expect(comparisonPanel).toHaveCount(0);
+
+    await page.locator("#commands .builder input").first().focus();
+    const enteredComparison = await (async () => {
+      for (let i = 0; i < 30; i += 1) {
+        await page.keyboard.press("Tab");
+        const inComparison = await page.evaluate(() => {
+          const active = document.activeElement as HTMLElement | null;
+          if (!active) return false;
+          if (active.closest("#comparison-panel")) return true;
+          const label = active.getAttribute("aria-label") || "";
+          return /configuration B/i.test(label);
+        });
+        if (inComparison) return true;
+      }
+      return false;
+    })();
+
+    expect(enteredComparison).toBe(false);
+  });
 });
