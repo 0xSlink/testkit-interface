@@ -1,9 +1,10 @@
-import { Fragment, type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type KeyboardEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   buildCommand,
   formatCommandLine,
   formatCommandWithComments,
   formatCommandAsScript,
+  flagExplanations,
   modules,
   moduleCategories,
   fallbackValues,
@@ -1059,6 +1060,10 @@ export default function App() {
   // Issue #62: Troubleshooting FAQ for the events module
   // Issue #61: Quick-start walkthrough for the events module
   const comparePanelRef = useRef<HTMLDivElement>(null);
+  const compareToggleRef = useRef<HTMLButtonElement>(null);
+  const coverageExamplesToggleRef = useRef<HTMLButtonElement>(null);
+  const multiContractExamplesToggleRef = useRef<HTMLButtonElement>(null);
+  const moduleCardToggleRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   // Issue #34 — generated command output, selected when the clipboard is blocked
   const commandOutputRef = useRef<HTMLElement>(null);
   const commandOutputPanelRef = useRef<HTMLDivElement>(null);
@@ -1081,6 +1086,8 @@ export default function App() {
   const [_glossaryOpen, _setGlossaryOpen] = useState(false);
   // #147 — command history UI toggle
   const [historyOpen, setHistoryOpen] = useState(false);
+  // #575 — active flag explanation popover key
+  const [openFlagExplanation, setOpenFlagExplanation] = useState<string | null>(null);
   // #266 — incremented when the "jump to Audit output" shortcut is pressed
   const [auditOutputFocusRequest, setAuditOutputFocusRequest] = useState(0);
   // #261 — incremented when the "jump to Limits output" shortcut is pressed
@@ -1164,6 +1171,7 @@ export default function App() {
   // switch instead of relying on the button label or a silent input reset.
   const changeCommand = (next: CommandName) => {
     setCommand(next);
+    setOpenFlagExplanation(null);
     resetForCommandChange();
     setAnnouncement(`Active command: ${next}`);
   };
@@ -1530,11 +1538,73 @@ export default function App() {
     announce("Command script downloaded", SHORT_FEEDBACK_MS);
   };
 
+  const closeComparison = () => {
+    setCompareOpen(false);
+    setConfigB(null);
+    compareToggleRef.current?.focus();
+  };
+
   const toggleComparison = () => {
-    if (!compareOpen) {
-      setConfigB({ ...options });
+    if (compareOpen) {
+      closeComparison();
+      return;
     }
-    setCompareOpen(!compareOpen);
+    setConfigB({ ...options });
+    setCompareOpen(true);
+  };
+
+  const renderFlagExplanation = (
+    flagKey: keyof typeof flagExplanations,
+    badge: ReactNode,
+    flagLabel: string,
+  ) => {
+    const explanation = flagExplanations[flagKey];
+    const isOpen = openFlagExplanation === flagKey;
+    const panelId = `flag-explanation-${flagKey.replace(".", "-")}`;
+    return (
+      <span
+        className="flag-header-actions"
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && isOpen) {
+            event.preventDefault();
+            event.stopPropagation();
+            setOpenFlagExplanation(null);
+          }
+        }}
+      >
+        {badge}
+        {explanation && (
+          <button
+            type="button"
+            className="flag-explanation-toggle"
+            aria-expanded={isOpen}
+            aria-controls={panelId}
+            aria-label={`Explain ${flagLabel} flag`}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              setOpenFlagExplanation((current) => (current === flagKey ? null : flagKey));
+            }}
+          >
+            <span aria-hidden="true">?</span>
+          </button>
+        )}
+        {explanation && isOpen && (
+          <div
+            id={panelId}
+            className="flag-explanation-popover"
+            role="region"
+            aria-label={`${flagLabel} flag explanation`}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+            }}
+          >
+            {explanation}
+          </div>
+        )}
+      </span>
+    );
   };
 
   const updateConfigB = (updates: Partial<CommandOptions>) => {
@@ -2465,9 +2535,12 @@ export default function App() {
                       <p>{mod.description}</p>
                       <span className="module-category-tag">{mod.category}</span>
                     </button>
-                    {/* #337: disclose extra information without changing the existing detail navigation. */}
+                    {/* #337, #569: disclose extra information without changing the existing detail navigation. */}
                     <button
                       type="button"
+                      ref={(element) => {
+                        moduleCardToggleRefs.current[mod.name] = element;
+                      }}
                       className="module-card-disclosure"
                       aria-expanded={expandedModuleCards[mod.name] ?? false}
                       aria-controls={`module-details-${mod.name}`}
@@ -2481,6 +2554,14 @@ export default function App() {
                       id={`module-details-${mod.name}`}
                       className="module-card-details"
                       hidden={!(expandedModuleCards[mod.name] ?? false)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Escape") {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          setExpandedModuleCards((prev) => ({ ...prev, [mod.name]: false }));
+                          moduleCardToggleRefs.current[mod.name]?.focus();
+                        }
+                      }}
                     >
                       <p>Testing concerns:</p>
                       <ul>
@@ -2891,9 +2972,10 @@ export default function App() {
 
           <button
             type="button"
+            ref={compareToggleRef}
             className="comparison-toggle"
             aria-expanded={compareOpen}
-            aria-controls="comparison-panel"
+            aria-controls={compareOpen ? "comparison-panel" : undefined}
             onClick={toggleComparison}
           >
             Compare two configurations
@@ -2909,7 +2991,11 @@ export default function App() {
           <label>
             <div className="field-header">
               <span>Project or contract path</span>
-              <span className="badge badge-required">Required</span>
+              {renderFlagExplanation(
+                `${command}.path` as keyof typeof flagExplanations,
+                <span className="badge badge-required">Required</span>,
+                `${command} path`,
+              )}
             </div>
             {/* #100 — inline help text associated with the field */}
             <div id="path-help" className="field-help">
@@ -2981,7 +3067,10 @@ export default function App() {
               {/* #324: native report-format radio group with explicit roles and labels. */}
               <fieldset className="format-fieldset">
                 <legend id="coverage-format-legend">
-                  Report format <span aria-hidden="true" className="badge badge-optional">Optional</span>
+                  <span>
+                    Report format <span aria-hidden="true" className="badge badge-optional">Optional</span>
+                  </span>
+                  {renderFlagExplanation("coverage.format", null, "coverage format")}
                 </legend>
                 <div id="format-help" className="field-help">
                   html opens in a browser; lcov feeds into CI coverage tools; text prints to stdout.
@@ -3014,7 +3103,11 @@ export default function App() {
                   />
                   <span>Open report when complete</span>
                 </span>
-                <span className="badge badge-optional">Optional</span>
+                {renderFlagExplanation(
+                  "coverage.open",
+                  <span className="badge badge-optional">Optional</span>,
+                  "coverage open",
+                )}
                 <div id="open-help" className="field-help">
                   Available for HTML reports only. Opens the report in your default browser after generation.
                 </div>
@@ -3026,7 +3119,11 @@ export default function App() {
               <label>
                 <div className="field-header">
                   <span>Function</span>
-                  <span className="badge badge-required">Required</span>
+                  {renderFlagExplanation(
+                    "limits.fn",
+                    <span className="badge badge-required">Required</span>,
+                    "limits fn",
+                  )}
                 </div>
                 <div id="fn-help" className="field-help">
                   Use the exported symbol name from your contract ABI, such as batch_payout.
@@ -3056,7 +3153,11 @@ export default function App() {
               <label>
                 <div className="field-header">
                   <span>Ramp parameter</span>
-                  <span className="badge badge-required">Required</span>
+                  {renderFlagExplanation(
+                    "limits.ramp",
+                    <span className="badge badge-required">Required</span>,
+                    "limits ramp",
+                  )}
                 </div>
                 <div id="ramp-help" className="field-help">
                   Use the parameter you want to increase in the contract input set; recipients is the default.
@@ -3092,7 +3193,11 @@ export default function App() {
                 <input type="checkbox" checked={strict} onChange={(event) => setStrict(event.target.checked)} aria-label="Fail on warnings (Audit strict mode)" aria-describedby="strict-help" />
                 <span>Fail on warnings</span>
               </span>
-              <span className="badge badge-optional">Optional</span>
+              {renderFlagExplanation(
+                "audit.strict",
+                <span className="badge badge-optional">Optional</span>,
+                "audit strict",
+              )}
               <div id="strict-help" className="field-help">
                 When enabled, the audit command exits with a non-zero status if any warnings are found.
               </div>
@@ -3402,6 +3507,12 @@ export default function App() {
             ref={comparePanelRef}
             tabIndex={-1}
             aria-labelledby="comparison-heading"
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                closeComparison();
+              }
+            }}
           >
             <div className="comparison-header">
               <h3 id="comparison-heading">Compare two configurations</h3>
@@ -3944,6 +4055,7 @@ export default function App() {
             <h3>Examples: Projects with multiple contracts</h3>
             <button
               type="button"
+              ref={multiContractExamplesToggleRef}
               className="guide-toggle"
               aria-expanded={multiContractExamplesOpen}
               aria-controls="multi-contract-examples-panel"
@@ -3952,8 +4064,18 @@ export default function App() {
               {multiContractExamplesOpen ? "Hide examples" : "Show examples"}
             </button>
           </div>
-          {multiContractExamplesOpen && (
-            <div id="multi-contract-examples-panel" className="guide-panel">
+          <div
+            id="multi-contract-examples-panel"
+            className="guide-panel"
+            hidden={!multiContractExamplesOpen}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                setMultiContractExamplesOpen(false);
+                multiContractExamplesToggleRef.current?.focus();
+              }
+            }}
+          >
               <p>
                 Soroban projects often contain multiple contracts in a Cargo workspace. Each workflow supports this pattern with specific conventions.
               </p>
@@ -4061,7 +4183,6 @@ soroban-testkit = "0.2.0"`}</code>
                 All three workflows (coverage, audit, limits) respect Cargo workspace conventions. Point the CLI at the workspace root for aggregate analysis or at specific subdirectories for focused testing.
               </p>
             </div>
-          )}
         </article>
 
         {/* Issue #81: Prerequisites checklist for coverage workflow */}
@@ -4156,6 +4277,7 @@ soroban-testkit = "0.2.0"`}</code>
             <h3>Coverage workflow: Ready-to-run examples</h3>
             <button
               type="button"
+              ref={coverageExamplesToggleRef}
               className="guide-toggle"
               aria-expanded={coverageExamplesOpen}
               aria-controls="coverage-examples-guide-panel"
@@ -4164,8 +4286,18 @@ soroban-testkit = "0.2.0"`}</code>
               {coverageExamplesOpen ? "Hide examples" : "Show examples"}
             </button>
           </div>
-          {coverageExamplesOpen && (
-            <div id="coverage-examples-guide-panel" className="guide-panel">
+          <div
+            id="coverage-examples-guide-panel"
+            className="guide-panel"
+            hidden={!coverageExamplesOpen}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                setCoverageExamplesOpen(false);
+                coverageExamplesToggleRef.current?.focus();
+              }
+            }}
+          >
               <p>
                 Quick reference for common coverage workflow patterns. Copy any command and adjust the path for your project.
               </p>
@@ -4194,7 +4326,6 @@ soroban-testkit = "0.2.0"`}</code>
                 <dd>Automatically open the HTML report in your default browser after generation (HTML format only).</dd>
               </dl>
             </div>
-          )}
         </article>
 
         {/* Issue #79: Advanced options for coverage workflow */}
