@@ -698,3 +698,42 @@ test.describe("Module search clear keeps keyboard focus (#567)", () => {
     await expect(search).toHaveValue("");
   });
 });
+
+test.describe("Limits validation summary link focus (#571)", () => {
+  for (const field of [
+    { label: "Function", message: "Function name is required.", id: "limits-fn-input" },
+    { label: "Ramp parameter", message: "Ramp parameter is required.", id: "limits-ramp-input" },
+  ]) {
+    test(`keyboard-following the "${field.label}" error link focuses the invalid input`, async ({ page }) => {
+      await page.goto("/");
+      await page.getByRole("button", { name: "limits" }).click();
+      await page.getByLabel("Project or contract path").fill("./contracts/token");
+      // Leave only the field under test empty so the error targets it.
+      await page.getByLabel("Function").fill(field.label === "Function" ? "" : "transfer");
+      await page.getByLabel("Ramp parameter").fill(field.label === "Ramp parameter" ? "" : "amount");
+
+      const copy = page.getByRole("button", { name: "Copy", exact: true });
+      await copy.focus();
+      await page.keyboard.press("Enter");
+
+      const error = page.getByTestId("copy-error");
+      await expect(error).toHaveText(field.message);
+      const link = error.getByRole("link", { name: field.message });
+      await expect(link).toHaveAttribute("href", `#${field.id}`);
+
+      await link.focus();
+      await page.keyboard.press("Enter");
+
+      const input = page.getByLabel(field.label, { exact: true });
+      await expect(input).toBeFocused();
+      expect(await page.evaluate(() => document.activeElement?.id)).toBe(field.id);
+      await expect(input).toHaveAttribute("aria-invalid", "true");
+      await expect(input).toHaveAttribute("aria-required", "true");
+      await expect(input).toHaveAccessibleName(field.label);
+
+      // Fixing the field clears the error state.
+      await page.keyboard.type("value");
+      await expect(input).not.toHaveAttribute("aria-invalid", "true");
+    });
+  }
+});

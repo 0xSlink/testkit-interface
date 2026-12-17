@@ -255,6 +255,7 @@ test.describe("anchored module headings under sticky navigation (#576)", () => {
   }
 });
 
+ fix/visual-a11y-isolation-tests
 test.describe("short-viewport history reachability (#573)", () => {
   const viewport = { width: 800, height: 360 };
 
@@ -263,10 +264,16 @@ test.describe("short-viewport history reachability (#573)", () => {
     context,
   }) => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+
+test.describe("long WASM path containment (#572)", () => {
+  test("a 300-character unbroken filename scrolls only inside the output region at 360px", async ({ page }) => {
+    const viewport = { width: 360, height: 800 };
+ main
     await page.setViewportSize(viewport);
     await page.goto("/");
     await page.evaluate(() => document.fonts.ready);
 
+ fix/visual-a11y-isolation-tests
     // Populate history with several distinct entries by copying after each edit.
     const path = page.getByLabel("Project or contract path");
     for (const value of ["./contracts/a", "./contracts/b", "./contracts/c", "./contracts/d"]) {
@@ -369,5 +376,45 @@ test.describe("comparison heading alignment (#574)", () => {
     ).toBeGreaterThan(report.headings[0].right - 1);
 
     expect(report.scrollWidth, `document widened horizontally ${where}`).toBeLessThanOrEqual(report.clientWidth);
+
+    await page.getByRole("button", { name: "limits" }).click();
+    const filename = `${"a".repeat(295)}.wasm`;
+    expect(filename).toHaveLength(300);
+    await page.getByLabel("Project or contract path").fill(`./${filename}`);
+    await page.evaluate(() => document.fonts.ready);
+
+    const output = page.getByRole("region", { name: "Generated command output" });
+    await expect(output.getByTestId("command-output")).toContainText("a".repeat(250));
+
+    const report = await page.evaluate(() => {
+      const region = document.querySelector<HTMLElement>('[aria-label="Generated command output"]');
+      if (!region) throw new Error("Output region missing");
+      const rect = region.getBoundingClientRect();
+      return {
+        documentScrollWidth: document.documentElement.scrollWidth,
+        documentClientWidth: document.documentElement.clientWidth,
+        bodyScrollWidth: document.body.scrollWidth,
+        regionLeft: rect.left,
+        regionRight: rect.right,
+        regionOverflowX: getComputedStyle(region).overflowX,
+        regionScrollWidth: region.scrollWidth,
+        regionClientWidth: region.clientWidth,
+        scrollX: window.scrollX,
+      };
+    });
+    const at = `at ${viewport.width}x${viewport.height}`;
+
+    expect(report.documentScrollWidth, `document widened horizontally ${at}`).toBeLessThanOrEqual(
+      report.documentClientWidth,
+    );
+    expect(report.bodyScrollWidth, `body widened horizontally ${at}`).toBeLessThanOrEqual(report.documentClientWidth);
+    expect(report.scrollX, `page scrolled horizontally ${at}`).toBe(0);
+    expect(report.regionLeft, `output region left edge ${at}`).toBeGreaterThanOrEqual(0);
+    expect(report.regionRight, `output region right edge ${at}`).toBeLessThanOrEqual(viewport.width + 0.5);
+    // Any overflow of the long token must be handled inside the region, which scrolls.
+    if (report.regionScrollWidth > report.regionClientWidth) {
+      expect(["auto", "scroll"], `output region must scroll its own overflow ${at}`).toContain(report.regionOverflowX);
+    }
+ main
   });
 });
