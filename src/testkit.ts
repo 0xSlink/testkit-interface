@@ -41,6 +41,28 @@ export interface SavedPreset {
   name: string;
   options: Partial<CommandOptions>;
   savedAt: string;
+  preferredWorkflow?: CommandName;
+}
+
+export const INSTALL_PROGRESS_STORAGE_KEY = "testkit.installation-progress";
+
+export function installationStepId(title: string): string {
+  return `install-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "")}`;
+}
+
+export function loadInstallationProgress(raw: string | null, stepIds: readonly string[]): Record<string, boolean> {
+  if (!raw) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return {};
+    return Object.fromEntries(stepIds.filter((id) => (parsed as Record<string, unknown>)[id] === true).map((id) => [id, true]));
+  } catch {
+    return {};
+  }
+}
+
+export function preferredPresetForWorkflow(presets: readonly SavedPreset[], workflow: CommandName): SavedPreset | undefined {
+  return presets.find((preset) => preset.preferredWorkflow === workflow);
 }
 
 export interface PresetBundle {
@@ -923,6 +945,12 @@ export interface InstallationTroubleshootingEntry {
 
 /** Troubleshooting guidance for the most common first-run failures. */
 export const installationTroubleshooting: readonly InstallationTroubleshootingEntry[] = [
+  {
+    title: "soroban-testkit: command not found",
+    cause: "Cargo's bin directory is not included in the current shell's PATH.",
+    solution: "Add Cargo's bin directory to your shell startup file, reload it, and verify the CLI resolves.",
+    command: 'echo \'export PATH="$HOME/.cargo/bin:$PATH"\' >> ~/.bashrc && source ~/.bashrc && soroban-testkit --help',
+  },
   {
     title: "wasm32v1-none target is missing",
     cause: "Rust cannot find the WebAssembly target required by Soroban contracts.",
