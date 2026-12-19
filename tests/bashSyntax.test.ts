@@ -112,5 +112,20 @@ describe("Copy as Script bash syntax (#262)", () => {
       const firstLine = res.stdout.trim().split("\n")[0];
       expect(JSON.parse(firstLine)).toEqual([pathWithDollar, "--format", "html", "--open"]);
     });
+
+    it("keeps repeated spaces intact in script exports (#505)", () => {
+      const pathWithSpaces = "my  contracts  dir";
+      const script = formatCommandAsScript({ ...baseOptions, command: "coverage", path: pathWithSpaces });
+      expect(script).toContain('PROJECT_PATH="my  contracts  dir"');
+
+      const probe = script.replace(
+        "soroban-testkit coverage",
+        "python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))'",
+      );
+      const res = spawnSync("bash", ["-c", probe], { encoding: "utf8" });
+      expect(res.status, res.stderr).toBe(0);
+      const firstLine = res.stdout.trim().split("\n")[0];
+      expect(JSON.parse(firstLine)).toEqual([pathWithSpaces, "--format", "html", "--open"]);
+    });
   });
 });
