@@ -178,8 +178,9 @@ export const DEFAULT_SHELL: NonNullable<CommandOptions["shell"]> = "bash";
 
 /**
  * Quote exactly one CLI argument for the selected shell. Plain paths stay
- * unquoted for readability, and ordinary paths with spaces retain double
- * quotes. Single quotes prevent expansion of dollars, command substitutions,
+ * unquoted for readability, and ordinary paths with spaces or brace
+ * expressions retain double quotes so Bash does not split or brace-expand them.
+ * Single quotes prevent expansion of dollars, command substitutions,
  * metacharacters and embedded newlines.
  */
 export function quoteShellArg(
@@ -197,6 +198,8 @@ export function quoteShellArg(
   }
   return "'" + value.replace(/'/g, "'\"'\"'") + "'";
 }
+const quote = (value: string, options: CommandOptions) =>
+  quoteShellArg(value, options.shell);
 
 /**
  * A path that begins with "-" would be parsed by the CLI as an option flag
@@ -206,8 +209,9 @@ export function quoteShellArg(
 const protectOptionPrefix = (value: string) =>
   value.startsWith("-") ? `./${value}` : value;
 
-const hasPath = (value: string) => value.trim().length > 0;
+const hasPath = (value: string) => value.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "").length > 0;
 
+const quotePath = (value: string, options: CommandOptions) =>
 const quote = (value: string, options?: CommandOptions) =>
   quoteShellArg(value, options?.shell ?? DEFAULT_SHELL);
 
@@ -352,6 +356,27 @@ export function formatCommandLine(
 // Keep comment lines *before* the shell command: inline comments after a
 // backslash continuation would turn the next argument into a new command.
 export function formatCommandWithComments(options: CommandOptions): string {
+  const comments =
+    options.command === "coverage"
+      ? [
+          "# Generate contract-test coverage through cargo-llvm-cov",
+          "# Project or contract path",
+          "# Output format: html, lcov, or text",
+          ...(options.open ? ["# Open report in browser"] : []),
+        ]
+      : options.command === "limits"
+        ? [
+            "# Ramp a contract input to find its practical resource ceiling",
+            "# Path to compiled WASM artifact",
+            "# Function to probe for limits",
+            "# Parameter to increase",
+          ]
+        : [
+            "# Scan contract sources for auth, arithmetic, and TTL risks",
+            "# Contract source directory",
+            ...(options.strict ? ["# Fail on warnings"] : []),
+          ];
+  return [...comments, formatCommandLine(options, true)].join("\n");
   const comments: string[] = [];
 
   if (options.command === "coverage") {
