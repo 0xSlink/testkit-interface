@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { findBashSyntaxErrors, isBashScriptSyntaxValid } from "../src/bashSyntax";
-import { formatCommandAsScript, type CommandOptions } from "../src/testkit";
+import { formatCommandAsScript, formatCommandLine, formatCommandWithComments, type CommandOptions } from "../src/testkit";
 
 const baseOptions: CommandOptions = {
   command: "coverage",
@@ -65,6 +65,16 @@ describe("Copy as Script bash syntax (#262)", () => {
       const result = spawnSync("bash", ["-n"], { input: script, encoding: "utf8" });
       expect(result.error).toBeUndefined();
       expect(result.status, result.stderr).toBe(0);
+    });
+
+    it("protects literal brace expressions in Bash paths (#504)", () => {
+      const cmd = formatCommandLine({ ...baseOptions, command: "coverage", path: "src{a,b}", open: false });
+      expect(cmd).toContain('"src{a,b}"');
+      const result = spawnSync("bash", ["-c", `printf "%s\\n" ${cmd.replace("soroban-testkit coverage ", "")}`], {
+        encoding: "utf8",
+      });
+      expect(result.status).toBe(0);
+      expect(result.stdout.split("\n")[0]).toBe("src{a,b}");
     });
   });
 });

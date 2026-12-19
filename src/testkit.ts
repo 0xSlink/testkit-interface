@@ -173,11 +173,11 @@ export const modules: ReadonlyArray<{
   { name: "ttl", description: "Storage lifetime and expiry simulation", category: "Storage" },
 ];
 
- fix/command-shell-mobile-tabs-copy-12-15
 /**
  * Quote exactly one CLI argument for the selected shell. Plain paths stay
- * unquoted for readability, and ordinary paths with spaces retain double
- * quotes. Single quotes prevent expansion of dollars, command substitutions,
+ * unquoted for readability, and ordinary paths with spaces or brace
+ * expressions retain double quotes so Bash does not split or brace-expand them.
+ * Single quotes prevent expansion of dollars, command substitutions,
  * metacharacters and embedded newlines.
  */
 export function quoteShellArg(
@@ -198,14 +198,6 @@ export function quoteShellArg(
 const quote = (value: string, options: CommandOptions) =>
   quoteShellArg(value, options.shell);
 
-const quote = (value: string) => {
-  if (/^[A-Za-z0-9_./-]+$/.test(value)) return value;
-  if (/^[A-Za-z0-9_./\s-]+$/.test(value)) return `"${value}"`;
-
-  // Paths with shell-significant characters must remain one literal POSIX argument.
-  return `'${value.replace(/'/g, "'\\''")}'`;
-};
-
 /**
  * A path that begins with "-" would be parsed by the CLI as an option flag
  * (e.g. "--format" or "-v"). Anchor such relative paths to the current
@@ -216,8 +208,8 @@ const protectOptionPrefix = (value: string) =>
 
 const hasPath = (value: string) => value.trim().length > 0;
 
-const quotePath = (value: string) => quote(protectOptionPrefix(value));
- main
+const quotePath = (value: string, options: CommandOptions) =>
+  quote(protectOptionPrefix(value), options);
 
 const getOptionalArgOrder = (options: CommandOptions): OptionalArgKey[] => {
   if (options.command === "coverage") {
@@ -278,11 +270,7 @@ export function buildCommand(options: CommandOptions): string {
     }
     return [
       "soroban-testkit coverage",
- fix/command-shell-mobile-tabs-copy-12-15
-      options.path && quote(options.path, options),
-
-      hasPath(options.path) ? quotePath(options.path) : "",
- main
+      hasPath(options.path) ? quotePath(options.path, options) : "",
       ...buildOptionalArgs(options),
     ]
       .filter(Boolean)
@@ -293,11 +281,7 @@ export function buildCommand(options: CommandOptions): string {
     return [
       "soroban-testkit limits",
       "--contract",
- fix/command-shell-mobile-tabs-copy-12-15
-      quote(options.path || fallbackValues.limitsContract, options),
-
-      quotePath(hasPath(options.path) ? options.path : fallbackValues.limitsContract),
- main
+      quotePath(hasPath(options.path) ? options.path : fallbackValues.limitsContract, options),
       "--fn",
       quote(options.fn || fallbackValues.limitsFunction, options),
       "--ramp",
@@ -307,11 +291,7 @@ export function buildCommand(options: CommandOptions): string {
 
   return [
     "soroban-testkit audit",
- fix/command-shell-mobile-tabs-copy-12-15
-    quote(options.path || fallbackValues.auditPath, options),
-
-    quotePath(hasPath(options.path) ? options.path : fallbackValues.auditPath),
- main
+    quotePath(hasPath(options.path) ? options.path : fallbackValues.auditPath, options),
     ...buildOptionalArgs(options),
   ]
     .filter(Boolean)
@@ -328,11 +308,7 @@ export function formatCommandLine(
 
   if (options.command === "coverage") {
     const args: string[] = [];
- fix/command-shell-mobile-tabs-copy-12-15
-    if (options.path) args.push(quote(options.path, options));
-
-    if (hasPath(options.path)) args.push(quotePath(options.path));
- main
+    if (hasPath(options.path)) args.push(quotePath(options.path, options));
     args.push(...buildOptionalArgs(options));
 
     if (args.length === 0) {
@@ -346,7 +322,7 @@ export function formatCommandLine(
   }
 
   if (options.command === "limits") {
-    const contractPath = quote(options.path || fallbackValues.limitsContract, options);
+    const contractPath = quotePath(hasPath(options.path) ? options.path : fallbackValues.limitsContract, options);
     const fn = quote(options.fn || fallbackValues.limitsFunction, options);
     const ramp = quote(options.ramp || fallbackValues.limitsRamp, options);
 
@@ -359,11 +335,7 @@ export function formatCommandLine(
   }
 
   // audit
- fix/command-shell-mobile-tabs-copy-12-15
-  const auditPath = quote(options.path || fallbackValues.auditPath, options);
-
-  const auditPath = quotePath(options.path || fallbackValues.auditPath);
- main
+  const auditPath = quotePath(hasPath(options.path) ? options.path : fallbackValues.auditPath, options);
   const auditArgs = buildOptionalArgs(options).map((arg) => `  ${arg}`);
 
   return [
@@ -377,7 +349,6 @@ export function formatCommandLine(
 // Keep comment lines *before* the shell command: inline comments after a
 // backslash continuation would turn the next argument into a new command.
 export function formatCommandWithComments(options: CommandOptions): string {
- fix/command-shell-mobile-tabs-copy-12-15
   const comments =
     options.command === "coverage"
       ? [
@@ -399,115 +370,6 @@ export function formatCommandWithComments(options: CommandOptions): string {
             ...(options.strict ? ["# Fail on warnings"] : []),
           ];
   return [...comments, formatCommandLine(options, true)].join("\n");
-}
-
-// Issue #145: Format command as a reusable Bash script.
-// The script has a Bash shebang regardless of the interactive shell selector.
-export function formatCommandAsScript(options: CommandOptions): string {
-  const lines = [
-    "#!/usr/bin/env bash",
-    "",
-    "# Soroban Testkit command script",
-    `# Generated: ${new Date().toISOString()}`,
-    `# Workflow: ${options.command}`,
-    "",
-    "set -e  # Exit on error",
-    "",
-  ];
-
-  const assignment = (value: string) => quoteShellArg(value, "bash", true);
-  const addCommand = (name: string, args: string[]) => {
-    if (args.length === 0) {
-      lines.push(`soroban-testkit ${name}`);
-    } else {
-      lines.push(`soroban-testkit ${name} \\`);
-      args.forEach((arg, index) => {
-        lines.push(`  ${arg}${index < args.length - 1 ? " \\" : ""}`);
-      });
-    }
-  };
-
-  if (options.command === "coverage") {
-    lines.push("# Coverage workflow configuration");
-    lines.push(`PROJECT_PATH=${assignment(options.path || ".")}`);
-    lines.push(`FORMAT=${assignment(options.format)}`);
-    lines.push(`OPEN_REPORT=${options.open ? "true" : "false"}`);
-    lines.push("");
-    lines.push("# Generate coverage report");
-    addCommand("coverage", ['"$PROJECT_PATH"', ...buildOptionalArgs(options)]);
-  } else if (options.command === "limits") {
-    lines.push("# Resource limits configuration");
-    lines.push(`CONTRACT=${assignment(options.path || fallbackValues.limitsContract)}`);
-    lines.push(`FUNCTION=${assignment(options.fn || fallbackValues.limitsFunction)}`);
-    lines.push(`RAMP_PARAM=${assignment(options.ramp || fallbackValues.limitsRamp)}`);
-    lines.push("");
-    lines.push("# Run resource limits test");
-    addCommand("limits", ['--contract "$CONTRACT"', '--fn "$FUNCTION"', '--ramp "$RAMP_PARAM"']);
-  } else {
-    lines.push("# Audit workflow configuration");
-    lines.push(`SOURCE_PATH=${assignment(options.path || fallbackValues.auditPath)}`);
-    lines.push(`STRICT_MODE=${options.strict ? "true" : "false"}`);
-    lines.push("");
-    lines.push("# Run security audit");
-    addCommand("audit", ['"$SOURCE_PATH"', ...buildOptionalArgs(options)]);
-  }
-
-  lines.push("", 'echo "Command completed successfully"');
-
-  const comments: string[] = [];
-  
-  if (options.command === "coverage") {
-    comments.push("# Generate contract-test coverage through cargo-llvm-cov");
-    comments.push("soroban-testkit coverage \\");
-    if (hasPath(options.path)) {
-      comments.push(`  ${quotePath(options.path)} \\  # Project or contract path`);
-    }
-    const optionalArgs = buildOptionalArgs(options);
-    optionalArgs.forEach((arg, index) => {
-      const isLast = index === optionalArgs.length - 1;
-      if (arg.includes("--format")) {
-        comments.push(`  ${arg}${isLast ? "" : " \\"}  # Output format: html, lcov, or text`);
-      } else if (arg.includes("--open")) {
-        comments.push(`  ${arg}${isLast ? "" : " \\"}  # Open report in browser`);
-      } else {
-        comments.push(`  ${arg}${isLast ? "" : " \\"}`);
-      }
-    });
-    if (optionalArgs.length === 0 && hasPath(options.path)) {
-      comments[comments.length - 1] = comments[comments.length - 1].replace(" \\", "");
-    }
-  } else if (options.command === "limits") {
-    comments.push("# Ramp a contract input to find its practical resource ceiling");
-    const contractPath = quotePath(hasPath(options.path) ? options.path : fallbackValues.limitsContract);
-    const fn = options.fn || fallbackValues.limitsFunction;
-    const ramp = options.ramp || fallbackValues.limitsRamp;
-    
-    comments.push("soroban-testkit limits \\");
-    comments.push(`  --contract ${contractPath} \\  # Path to compiled WASM artifact`);
-    comments.push(`  --fn ${fn} \\  # Function to probe for limits`);
-    comments.push(`  --ramp ${ramp}  # Parameter to increase`);
-  } else {
-    comments.push("# Scan contract sources for auth, arithmetic, and TTL risks");
-    const auditPath = quotePath(options.path || fallbackValues.auditPath);
-    comments.push("soroban-testkit audit \\");
-    
-    const optionalArgs = buildOptionalArgs(options);
-    if (optionalArgs.length > 0) {
-      comments.push(`  ${auditPath} \\  # Contract source directory`);
-      optionalArgs.forEach((arg, index) => {
-        const isLast = index === optionalArgs.length - 1;
-        if (arg.includes("--strict")) {
-          comments.push(`  ${arg}${isLast ? "" : " \\"}  # Fail on warnings`);
-        } else {
-          comments.push(`  ${arg}${isLast ? "" : " \\"}`);
-        }
-      });
-    } else {
-      comments.push(`  ${auditPath}  # Contract source directory`);
-    }
-  }
-  
-  return comments.join("\n");
 }
 
 // Issue #145: Format command as a reusable shell script
@@ -579,7 +441,6 @@ export function formatCommandAsScript(options: CommandOptions): string {
   lines.push("");
   lines.push('echo "Command completed successfully"');
 
- main
   return lines.join("\n");
 }
 
