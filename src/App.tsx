@@ -979,7 +979,23 @@ function useCopyFeedback() {
 }
 
 export default function App() {
-  const [theme, setTheme] = useState<"dark" | "light">("dark");
+  const [themeMode, setThemeMode] = useState<"system" | "dark" | "light">("system");
+  const [systemTheme, setSystemTheme] = useState<"dark" | "light">(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return "dark";
+    return window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+  });
+  const theme = themeMode === "system" ? systemTheme : themeMode;
+
+  useEffect(() => {
+    if (themeMode !== "system" || typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return;
+    }
+    const mq = window.matchMedia("(prefers-color-scheme: light)");
+    const update = () => setSystemTheme(mq.matches ? "light" : "dark");
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, [themeMode]);
   const [outputFontScale, setOutputFontScale] = useState<number>(1);
   const [command, setCommand] = useState<CommandName>("coverage");
   const [path, setPath] = useState(".");
@@ -1540,7 +1556,9 @@ export default function App() {
   };
 
   const toggleTheme = () => {
-    setTheme((prev) => (prev === "dark" ? "light" : "dark"));
+    setThemeMode((prev) =>
+      prev === "system" ? "dark" : prev === "dark" ? "light" : "system",
+    );
   };
 
   // Issue #144: Copy command with explanatory comments
@@ -1956,10 +1974,14 @@ export default function App() {
             type="button"
             className="theme-toggle"
             onClick={toggleTheme}
-            aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
+            aria-label={`Theme mode: ${themeMode} (${theme}). Activate to switch theme mode`}
           >
-            <span aria-hidden="true">{theme === "dark" ? "☀️" : "🌙"}</span>
-            <span>{theme === "dark" ? "Light" : "Dark"}</span>
+            <span aria-hidden="true">
+              {themeMode === "system" ? "🖥️" : theme === "dark" ? "🌙" : "☀️"}
+            </span>
+            <span>
+              {themeMode === "system" ? "System" : theme === "dark" ? "Dark" : "Light"}
+            </span>
           </button>
         </div>
       </nav>

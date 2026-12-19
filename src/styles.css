@@ -2223,3 +2223,7 @@ main pre[tabindex="0"]:focus-visible {
   gap: 0.25rem;
   align-items: center;
 }
+
+.theme-toggle {
+  white-space: nowrap;
+}
