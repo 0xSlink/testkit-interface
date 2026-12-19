@@ -4,6 +4,7 @@ import {
   formatCommandLine,
   formatCommandWithComments,
   formatCommandAsScript,
+  toRepoRelativePath,
   flagExplanations,
   modules,
   moduleCategories,
@@ -1121,6 +1122,8 @@ export default function App() {
   const [limitsOutputFocusRequest, setLimitsOutputFocusRequest] = useState(0);
   // #356 — incremented when the "jump to Coverage output" shortcut is pressed
   const [coverageOutputFocusRequest, setCoverageOutputFocusRequest] = useState(0);
+  // #475 — optional repository root for previewing root-relative Audit paths
+  const [repoRoot, setRepoRoot] = useState("");
   
   // Prevent unused variable warnings
   void _featureMatrixOpen;
@@ -1203,10 +1206,69 @@ export default function App() {
     setAnnouncement(`Active command: ${next}`);
   };
 
+  const applyPreset = (preset: SavedPreset) => {
+    const values = restorePreset(preset);
+    if (values.command) setCommand(values.command);
+    if (values.path !== undefined) setPath(values.path);
+    if (values.format !== undefined) setFormat(values.format);
+    if (values.open !== undefined) setOpen(values.open);
+    if (values.fn !== undefined) setFn(values.fn);
+    if (values.ramp !== undefined) setRamp(values.ramp);
+    if (values.strict !== undefined) setStrict(values.strict);
+    announce(`Preset ${preset.name} applied`);
+  };
+
+  const setPreferredPreset = (preset: SavedPreset) => {
+    setSavedPresets((current) => current.map((item) => ({
+      ...item,
+      preferredWorkflow: item.name === preset.name ? command : item.preferredWorkflow === command ? undefined : item.preferredWorkflow,
+    })));
+    announce(`${preset.name} is now preferred for ${command}`);
+  };
+
+  const toggleInstallationStep = (id: string) => {
+    setInstallationProgress((current) => {
+      const next = { ...current, [id]: !current[id] };
+      try { window.localStorage.setItem(INSTALL_PROGRESS_STORAGE_KEY, JSON.stringify(next)); } catch { /* storage is optional */ }
+      return next;
+    });
+  };
+
+  const copyInstallationLink = async (id: string) => {
+    const url = `${window.location.origin}${window.location.pathname}#${id}`;
+    await copyToClipboard(url).then(() => announce("Installation step link copied")).catch(() => announce("Copy failed; use the browser address bar"));
+  };
+
+  const movePreset = (index: number, direction: -1 | 1) => {
+    const target = index + direction;
+    if (target < 0 || target >= savedPresets.length) return;
+    setSavedPresets((current) => {
+      const next = [...current];
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
+    });
+  };
+
+  const exportSelectedPresets = () => {
+    const selected = savedPresets.filter((preset) => selectedPresetNames.includes(preset.name));
+    const blob = new Blob([exportPresetBundle(selected.length ? selected : savedPresets)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "soroban-testkit-presets.json";
+    anchor.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const effectivePath = useMemo(
+    () => (command === "audit" ? toRepoRelativePath(path, repoRoot) : path),
+    [command, path, repoRoot]
+  );
+
   const options = useMemo<CommandOptions>(
     () => ({
       command,
-      path,
+      path: effectivePath,
       format,
       open,
       fn,
@@ -1216,7 +1278,7 @@ export default function App() {
       optionalArgOrder:
         command === "coverage" ? coverageOrder : command === "audit" ? ["strict"] : undefined,
     }),
-    [command, path, format, open, fn, ramp, strict, shell, coverageOrder]
+    [command, effectivePath, format, open, fn, ramp, strict, shell, coverageOrder]
   );
 
   const generated = useMemo(() => buildCommand(options), [options]);
@@ -3246,21 +3308,46 @@ export default function App() {
             </div>
           )}
           {command === "audit" && (
-            <label className="check">
-              <span className="check-content">
-                {/* #100 — inline help text for strict checkbox */}
-                <input type="checkbox" checked={strict} onChange={(event) => setStrict(event.target.checked)} aria-label="Fail on warnings (Audit strict mode)" aria-describedby="strict-help" />
-                <span>Fail on warnings</span>
-              </span>
-              {renderFlagExplanation(
-                "audit.strict",
-                <span className="badge badge-optional">Optional</span>,
-                "audit strict",
-              )}
-              <div id="strict-help" className="field-help">
-                When enabled, the audit command exits with a non-zero status if any warnings are found.
-              </div>
-            </label>
+            <>
+              <label>
+                <div className="field-header">
+                  <span>Repository root</span>
+                  <span className="badge badge-optional">Optional</span>
+                </div>
+                <div id="repo-root-help" className="field-help">
+                  When set, absolute Audit source paths under this root preview as root-relative paths.
+                </div>
+                <input
+                  id="audit-repo-root"
+                  type="text"
+                  className={fieldClasses}
+                  value={repoRoot}
+                  onChange={(event) => setRepoRoot(event.target.value)}
+                  placeholder="/path/to/repo"
+                  aria-describedby="repo-root-help"
+                />
+                {repoRoot.trim() && effectivePath !== path && (
+                  <p className="field-help" data-testid="audit-relative-path-preview">
+                    Relative path: <code>{effectivePath}</code>
+                  </p>
+                )}
+              </label>
+              <label className="check">
+                <span className="check-content">
+                  {/* #100 — inline help text for strict checkbox */}
+                  <input type="checkbox" checked={strict} onChange={(event) => setStrict(event.target.checked)} aria-label="Fail on warnings (Audit strict mode)" aria-describedby="strict-help" />
+                  <span>Fail on warnings</span>
+                </span>
+                {renderFlagExplanation(
+                  "audit.strict",
+                  <span className="badge badge-optional">Optional</span>,
+                  "audit strict",
+                )}
+                <div id="strict-help" className="field-help">
+                  When enabled, the audit command exits with a non-zero status if any warnings are found.
+                </div>
+              </label>
+            </>
           )}
 
           <label>
