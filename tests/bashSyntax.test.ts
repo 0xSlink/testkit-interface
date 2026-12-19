@@ -82,5 +82,20 @@ describe("Copy as Script bash syntax (#262)", () => {
       const firstLine = res.stdout.trim().split("\n")[0];
       expect(JSON.parse(firstLine)).toEqual(["--contract", wasmPath, "--fn", "batch_payout", "--ramp", "recipients"]);
     });
+
+    it("preserves trailing backslashes in shell arguments (#501)", () => {
+      const pathWithSlash = "./contracts\\";
+      const script = formatCommandAsScript({ ...baseOptions, command: "coverage", path: pathWithSlash });
+      expect(script).toContain('PROJECT_PATH="./contracts\\\\"');
+
+      const probe = script.replace(
+        "soroban-testkit coverage",
+        "python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))'",
+      );
+      const res = spawnSync("bash", ["-c", probe], { encoding: "utf8" });
+      expect(res.status, res.stderr).toBe(0);
+      const firstLine = res.stdout.trim().split("\n")[0];
+      expect(JSON.parse(firstLine)).toEqual([pathWithSlash, "--format", "html", "--open"]);
+    });
   });
 });
