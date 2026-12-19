@@ -76,5 +76,14 @@ describe("Copy as Script bash syntax (#262)", () => {
       expect(result.status).toBe(0);
       expect(result.stdout.split("\n")[0]).toBe("src{a,b}");
     });
+
+    it("keeps nonbreaking spaces intact across formatting modes (#506)", () => {
+      const nbspPath = "my\u00a0project";
+      const opts: CommandOptions = { ...baseOptions, command: "coverage", path: nbspPath, open: false };
+      expect(formatCommandLine(opts, false)).toContain(`"${nbspPath}"`);
+      expect(formatCommandLine(opts, true)).toContain(`"${nbspPath}"`);
+      expect(formatCommandWithComments(opts)).toContain(`"${nbspPath}"`);
+      expect(formatCommandAsScript(opts)).toContain(`PROJECT_PATH="${nbspPath}"`);
+    });
   });
 });

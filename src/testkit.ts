@@ -206,7 +206,7 @@ const quote = (value: string, options: CommandOptions) =>
 const protectOptionPrefix = (value: string) =>
   value.startsWith("-") ? `./${value}` : value;
 
-const hasPath = (value: string) => value.trim().length > 0;
+const hasPath = (value: string) => value.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "").length > 0;
 
 const quotePath = (value: string, options: CommandOptions) =>
   quote(protectOptionPrefix(value), options);
