@@ -7,6 +7,7 @@ import {
   formatCommandLine,
   formatCommandWithComments,
   formatCommandAsScript,
+  toRepoRelativePath,
   flagExplanations,
   modules,
   moduleCategories,
@@ -1152,6 +1153,8 @@ export default function App() {
   const [limitsOutputFocusRequest, setLimitsOutputFocusRequest] = useState(0);
   // #356 — incremented when the "jump to Coverage output" shortcut is pressed
   const [coverageOutputFocusRequest, setCoverageOutputFocusRequest] = useState(0);
+  // #475 — optional repository root for previewing root-relative Audit paths
+  const [repoRoot, setRepoRoot] = useState("");
   
   // Prevent unused variable warnings
   void _featureMatrixOpen;
@@ -1288,10 +1291,15 @@ export default function App() {
     URL.revokeObjectURL(url);
   };
 
+  const effectivePath = useMemo(
+    () => (command === "audit" ? toRepoRelativePath(path, repoRoot) : path),
+    [command, path, repoRoot]
+  );
+
   const options = useMemo<CommandOptions>(
     () => ({
       command,
-      path,
+      path: effectivePath,
       format,
       open,
       fn,
@@ -1301,7 +1309,7 @@ export default function App() {
       optionalArgOrder:
         command === "coverage" ? coverageOrder : command === "audit" ? ["strict"] : undefined,
     }),
-    [command, path, format, open, fn, ramp, strict, shell, coverageOrder]
+    [command, effectivePath, format, open, fn, ramp, strict, shell, coverageOrder]
   );
 
   const generated = useMemo(() => buildCommand(options), [options]);
@@ -2819,21 +2827,46 @@ export default function App() {
             </div>
           )}
           {command === "audit" && (
-            <label className="check">
-              <span className="check-content">
-                {/* #100 — inline help text for strict checkbox */}
-                <input type="checkbox" checked={strict} onChange={(event) => setStrict(event.target.checked)} aria-label="Fail on warnings (Audit strict mode)" aria-describedby="strict-help" />
-                <span>Fail on warnings</span>
-              </span>
-              {renderFlagExplanation(
-                "audit.strict",
-                <span className="badge badge-optional">Optional</span>,
-                "audit strict",
-              )}
-              <div id="strict-help" className="field-help">
-                When enabled, the audit command exits with a non-zero status if any warnings are found.
-              </div>
-            </label>
+            <>
+              <label>
+                <div className="field-header">
+                  <span>Repository root</span>
+                  <span className="badge badge-optional">Optional</span>
+                </div>
+                <div id="repo-root-help" className="field-help">
+                  When set, absolute Audit source paths under this root preview as root-relative paths.
+                </div>
+                <input
+                  id="audit-repo-root"
+                  type="text"
+                  className={fieldClasses}
+                  value={repoRoot}
+                  onChange={(event) => setRepoRoot(event.target.value)}
+                  placeholder="/path/to/repo"
+                  aria-describedby="repo-root-help"
+                />
+                {repoRoot.trim() && effectivePath !== path && (
+                  <p className="field-help" data-testid="audit-relative-path-preview">
+                    Relative path: <code>{effectivePath}</code>
+                  </p>
+                )}
+              </label>
+              <label className="check">
+                <span className="check-content">
+                  {/* #100 — inline help text for strict checkbox */}
+                  <input type="checkbox" checked={strict} onChange={(event) => setStrict(event.target.checked)} aria-label="Fail on warnings (Audit strict mode)" aria-describedby="strict-help" />
+                  <span>Fail on warnings</span>
+                </span>
+                {renderFlagExplanation(
+                  "audit.strict",
+                  <span className="badge badge-optional">Optional</span>,
+                  "audit strict",
+                )}
+                <div id="strict-help" className="field-help">
+                  When enabled, the audit command exits with a non-zero status if any warnings are found.
+                </div>
+              </label>
+            </>
           )}
 
           <label>
