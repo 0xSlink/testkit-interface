@@ -97,5 +97,20 @@ describe("Copy as Script bash syntax (#262)", () => {
       const firstLine = res.stdout.trim().split("\n")[0];
       expect(JSON.parse(firstLine)).toEqual([pathWithSlash, "--format", "html", "--open"]);
     });
+
+    it("preserves literal dollar signs in exported Bash scripts (#502)", () => {
+      const pathWithDollar = "$HOME/contracts";
+      const script = formatCommandAsScript({ ...baseOptions, command: "coverage", path: pathWithDollar });
+      expect(script).toContain('PROJECT_PATH="\\$HOME/contracts"');
+
+      const probe = script.replace(
+        "soroban-testkit coverage",
+        "python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))'",
+      );
+      const res = spawnSync("bash", ["-c", probe], { encoding: "utf8" });
+      expect(res.status, res.stderr).toBe(0);
+      const firstLine = res.stdout.trim().split("\n")[0];
+      expect(JSON.parse(firstLine)).toEqual([pathWithDollar, "--format", "html", "--open"]);
+    });
   });
 });
