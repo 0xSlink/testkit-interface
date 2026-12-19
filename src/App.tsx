@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 57073)
-Total output lines: 5135
-
 import { Fragment, type KeyboardEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   buildCommand,
@@ -15,21 +12,6 @@ import {
   type ModuleCategory,
   type OptionalArgKey,
   localFileGuides,
-  installationInstructionsMarkdown,
-  installationStepsForPlatform,
-  installationTroubleshooting,
-  cliCompatibility,
-  filterCompatibilityRows,
-  type HostPlatform,
-  configPresets,
-  exportPresetBundle,
-  importPresetBundle,
-  restorePreset,
-  type SavedPreset,
-  existingRustInstallationSteps,
-  installationStepId,
-  INSTALL_PROGRESS_STORAGE_KEY,
-  loadInstallationProgress,
 } from "./testkit";
 import { copyToClipboard } from "./clipboard";
 import { CORE_REPO_URL, INSTALL_GUIDE_URL, INTERFACE_REPO_URL } from "./links";
@@ -44,9 +26,11 @@ const navSections = [
   { id: "limits-reference", label: "Limits reference" },
 ] as const;
 const navSectionIds = navSections.map((section) => section.id);
+ fix/command-shell-mobile-tabs-copy-12-15
 const commandNames = ["coverage", "limits", "audit"] as const;
 
 const COPY_COMMENTS_PREFERENCE_KEY = "testkit.copy-with-comments";
+ main
 
 // Which CLI workflows are most useful for each module (#130). Keyed by module
 // name so adding a module without a mapping fails type-checking.
@@ -188,15 +172,6 @@ const eventsFailureModes = [
       "The contract invocation panicked before publishing, or EventLog::capture was called on a different TestEnv instance than the contract client.",
   },
 ] as const;
-
-const eventIsolationExample = `let first = EventLog::capture(&env, || {
-    first_client.deposit(&sender, &250);
-});
-let second = EventLog::capture(&env, || {
-    second_client.deposit(&sender, &500);
-});
-first.for_contract(&first_id).assert_count(1);
-second.for_contract(&second_id).assert_count(1);`;
 
 const eventScenarioExamples = [
   {
@@ -864,7 +839,7 @@ function useCopyFeedback() {
   const [copiedCommentsMode, setCopiedCommentsMode] = useState<"with" | "without" | null>(null);
   const [copiedAsScript, setCopiedAsScript] = useState(false);
   const [copiedStep, setCopiedStep] = useState<number | null>(null);
-  const [copiedModuleExample, setCopiedModuleExample] = useState<string | null>(null);
+  const [copiedModuleExamples, setCopiedModuleExamples] = useState<Set<string>>(new Set());
   const [announcement, setAnnouncement] = useState("");
   const [validationError, setValidationError] = useState("");
   const feedbackTimers = useRef<number[]>([]);
@@ -881,7 +856,7 @@ function useCopyFeedback() {
     setCopiedCommentsMode(null);
     setCopiedAsScript(false);
     setCopiedStep(null);
-    setCopiedModuleExample(null);
+    setCopiedModuleExamples(new Set());
     setAnnouncement("");
   }, []);
 
@@ -891,7 +866,7 @@ function useCopyFeedback() {
     setCopiedCommentsMode(null);
     setCopiedAsScript(false);
     setCopiedStep(null);
-    setCopiedModuleExample(null);
+    setCopiedModuleExamples(new Set());
   }, [clearFeedbackTimers]);
 
   const announce = useCallback((message: string, duration = COPY_FEEDBACK_MS) => {
@@ -959,7 +934,7 @@ function useCopyFeedback() {
     copiedCommentsMode,
     copiedAsScript,
     copiedStep,
-    copiedModuleExample,
+    copiedModuleExamples,
     announcement,
     validationError,
     showFeedback,
@@ -972,7 +947,7 @@ function useCopyFeedback() {
     setCopiedCommentsMode,
     setCopiedAsScript,
     setCopiedStep,
-    setCopiedModuleExample,
+    setCopiedModuleExamples,
     setAnnouncement,
     setValidationError,
   };
@@ -993,7 +968,7 @@ export default function App() {
   const {
     copied,
     copiedStep,
-    copiedModuleExample,
+    copiedModuleExamples,
     copiedCommentsMode,
     copiedAsScript,
     announcement,
@@ -1008,7 +983,7 @@ export default function App() {
     setCopiedCommentsMode,
     setCopiedAsScript,
     setCopiedStep,
-    setCopiedModuleExample,
+    setCopiedModuleExamples,
     setAnnouncement,
     setValidationError,
   } = useCopyFeedback();
@@ -1025,8 +1000,6 @@ export default function App() {
   });
   // Issue #143: Command history for restore functionality
   const [commandHistory, setCommandHistory] = useState<CommandOptions[]>([]);
-  const [savedPresets, setSavedPresets] = useState<SavedPreset[]>(() => configPresets.map((preset) => ({ ...preset, savedAt: new Date().toISOString() })));
-  const [selectedPresetNames, setSelectedPresetNames] = useState<string[]>([]);
   const [moduleFilter, setModuleFilter] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<ModuleCategory | null>(null);
   const [selectedModule, setSelectedModule] = useState<string | null>(null);
@@ -1036,11 +1009,13 @@ export default function App() {
   const moduleSearchRef = useRef<HTMLInputElement>(null);
   // #101 — focus the command section heading after a mode switch
   const commandHeadingRef = useRef<HTMLHeadingElement>(null);
+ fix/command-shell-mobile-tabs-copy-12-15
   const commandKeyboardSelectionRef = useRef(false);
 
   // Stable focus targets when the history panel or its controls unmount (#343).
   const historyToggleRef = useRef<HTMLButtonElement>(null);
   const copyButtonRef = useRef<HTMLButtonElement>(null);
+ main
 
   // #567 — the Clear button unmounts as soon as the filter is empty, which
   // would drop keyboard focus to <body>. Clear only the search text (unlike
@@ -1077,12 +1052,6 @@ export default function App() {
   }, [auditGuideOpen]);
   const [checkedPrerequisites, setCheckedPrerequisites] = useState<Record<string, boolean>>({});
   const [installFaqOpen, setInstallFaqOpen] = useState(false);
-  const [hostPlatform, setHostPlatform] = useState<HostPlatform>("linux");
-  const installStepIds = useMemo(() => installationSteps.map((step) => installationStepId(step.title)), []);
-  const [installationProgress, setInstallationProgress] = useState<Record<string, boolean>>(() => {
-    try { return loadInstallationProgress(window.localStorage.getItem(INSTALL_PROGRESS_STORAGE_KEY), installStepIds); } catch { return {}; }
-  });
-  const [compatibilityWorkflow, setCompatibilityWorkflow] = useState<CommandName | "all">("all");
   const [auditWarningsGuideOpen, setAuditWarningsGuideOpen] = useState(false);
   const [limitsInterpretationGuideOpen, setLimitsInterpretationGuideOpen] = useState(false);
   // Issue #85: Prerequisites checklist for limits workflow
@@ -1232,60 +1201,6 @@ export default function App() {
     setOpenFlagExplanation(null);
     resetForCommandChange();
     setAnnouncement(`Active command: ${next}`);
-  };
-
-  const applyPreset = (preset: SavedPreset) => {
-    const values = restorePreset(preset);
-    if (values.command) setCommand(values.command);
-    if (values.path !== undefined) setPath(values.path);
-    if (values.format !== undefined) setFormat(values.format);
-    if (values.open !== undefined) setOpen(values.open);
-    if (values.fn !== undefined) setFn(values.fn);
-    if (values.ramp !== undefined) setRamp(values.ramp);
-    if (values.strict !== undefined) setStrict(values.strict);
-    announce(`Preset ${preset.name} applied`);
-  };
-
-  const setPreferredPreset = (preset: SavedPreset) => {
-    setSavedPresets((current) => current.map((item) => ({
-      ...item,
-      preferredWorkflow: item.name === preset.name ? command : item.preferredWorkflow === command ? undefined : item.preferredWorkflow,
-    })));
-    announce(`${preset.name} is now preferred for ${command}`);
-  };
-
-  const toggleInstallationStep = (id: string) => {
-    setInstallationProgress((current) => {
-      const next = { ...current, [id]: !current[id] };
-      try { window.localStorage.setItem(INSTALL_PROGRESS_STORAGE_KEY, JSON.stringify(next)); } catch { /* storage is optional */ }
-      return next;
-    });
-  };
-
-  const copyInstallationLink = async (id: string) => {
-    const url = `${window.location.origin}${window.location.pathname}#${id}`;
-    await copyToClipboard(url).then(() => announce("Installation step link copied")).catch(() => announce("Copy failed; use the browser address bar"));
-  };
-
-  const movePreset = (index: number, direction: -1 | 1) => {
-    const target = index + direction;
-    if (target < 0 || target >= savedPresets.length) return;
-    setSavedPresets((current) => {
-      const next = [...current];
-      [next[index], next[target]] = [next[target], next[index]];
-      return next;
-    });
-  };
-
-  const exportSelectedPresets = () => {
-    const selected = savedPresets.filter((preset) => selectedPresetNames.includes(preset.name));
-    const blob = new Blob([exportPresetBundle(selected.length ? selected : savedPresets)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = "soroban-testkit-presets.json";
-    anchor.click();
-    URL.revokeObjectURL(url);
   };
 
   const options = useMemo<CommandOptions>(
@@ -1543,13 +1458,16 @@ export default function App() {
   };
 
   // Issue #144: Copy command with explanatory comments
+  // Issue #492: Keep commented copy status consistent with its payload
   const copyWithComments = async () => {
     const requested = generated;
     const includeCommentsForCopy = includeComments;
     const commandToCopy = includeCommentsForCopy ? formatCommandWithComments(options) : generated;
     try {
       await copyToClipboard(commandToCopy);
+      // Guard: only show feedback if context hasn't changed
       if (generatedRef.current !== requested) return;
+      if (includeComments !== includeCommentsForCopy) return;
       saveToHistory(); // Save to history when copying
       showFeedback(
         includeCommentsForCopy
@@ -1558,7 +1476,9 @@ export default function App() {
         () => setCopiedCommentsMode(includeCommentsForCopy ? "with" : "without"),
       );
     } catch {
-      if (generatedRef.current === requested) showFailure();
+      if (generatedRef.current === requested && includeComments === includeCommentsForCopy) {
+        showFailure();
+      }
     }
   };
 
@@ -1572,50 +1492,52 @@ export default function App() {
   };
 
   // Issue #145: Copy command as reusable shell script
+  // Issue #491: Invalidate script copy feedback when the shell changes
   const copyAsScript = async () => {
     const requested = generated;
+    const requestedShell = shell;
     const script = formatCommandAsScript(options);
     try {
       await copyToClipboard(script);
+      // Guard: only show feedback if context hasn't changed
       if (generatedRef.current !== requested) return;
+      if (shell !== requestedShell) return;
       saveToHistory(); // Save to history when copying
       showFeedback("Shell script copied to clipboard", () => setCopiedAsScript(true));
     } catch {
-      if (generatedRef.current === requested) showFailure();
+      if (generatedRef.current === requested && shell === requestedShell) {
+        showFailure();
+      }
     }
   };
 
+  // Issue #490: Keep step copy feedback tied to its workflow
   const copyStep = async (index: number, stepCommand: string) => {
+    const requestedWorkflow = command;
     try {
       await copyToClipboard(stepCommand);
+      // Guard: only show feedback if workflow hasn't changed
+      if (command !== requestedWorkflow) return;
       showFeedback(
         `Step ${index + 1} command copied to clipboard`,
         () => setCopiedStep(index),
       );
     } catch {
-      showFailure();
+      if (command === requestedWorkflow) {
+        showFailure();
+      }
     }
   };
 
-  const downloadInstallationMarkdown = () => {
-    const blob = new Blob([installationInstructionsMarkdown(hostPlatform)], { type: "text/markdown" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `soroban-testkit-install-${hostPlatform}.md`;
-    document.body.appendChild(anchor);
-    anchor.click();
-    document.body.removeChild(anchor);
-    URL.revokeObjectURL(url);
-    announce("Installation instructions downloaded as Markdown", SHORT_FEEDBACK_MS);
-  };
-
+  // Issue #489: Keep module example copy feedback on the right card
   const copyModuleExample = async (moduleName: string, exampleCode: string) => {
     try {
       await copyToClipboard(exampleCode);
+      // Add this module to the set of copied modules
+      setCopiedModuleExamples((prev) => new Set(prev).add(moduleName));
       showFeedback(
         `${moduleName} module Rust example copied to clipboard`,
-        () => setCopiedModuleExample(moduleName),
+        () => {}, // State already set above
       );
     } catch {
       showFailure();
@@ -1638,7 +1560,7 @@ export default function App() {
             aria-label={`Copy ${moduleName} module Rust example`}
             onClick={() => copyModuleExample(moduleName, code)}
           >
-            {copiedModuleExample === moduleName ? "Copied" : "Copy example"}
+            {copiedModuleExamples.has(moduleName) ? "Copied" : "Copy example"}
           </button>
         </div>
         <pre tabIndex={0} aria-label={`${moduleName} module runnable Rust example`}>
@@ -2020,54 +1942,14 @@ export default function App() {
             contract tests deterministic and offline.
           </p>
         </header>
-        <aside className="install-guide existing-rust-path" aria-labelledby="existing-rust-heading">
-          <h3 id="existing-rust-heading">Already use Rust?</h3>
-          <p>Skip the toolchain setup and install only the target and Testkit CLI.</p>
-          <ol className="install-steps compact-install-steps">
-            {existingRustInstallationSteps.map((step) => (
-              <li key={step.title} className="install-step">
-                <h4>{step.title}</h4><p>{step.description}</p><code>{step.command}</code>
-              </li>
-            ))}
-          </ol>
-        </aside>
-        <div className="install-platform-controls" aria-labelledby="install-platform-label">
-          <label id="install-platform-label" htmlFor="install-platform">Host platform</label>
-          <select
-            id="install-platform"
-            value={hostPlatform}
-            onChange={(event) => setHostPlatform(event.target.value as HostPlatform)}
-          >
-            <option value="linux">Linux</option>
-            <option value="macos">macOS</option>
-            <option value="windows">Windows</option>
-          </select>
-          <button type="button" className="button secondary" onClick={downloadInstallationMarkdown}>
-            Download Markdown instructions
-          </button>
-        </div>
-        <ol className="install-steps platform-install-steps" aria-label={`${hostPlatform} setup steps`}>
-          {installationStepsForPlatform(hostPlatform).map((step, index) => (
-            <li key={step.title} className="install-step">
-              <span className="install-step-number" aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
-              <h3>{step.title}</h3>
-              <p>{step.description}</p>
-              <div className="install-command"><code>{step.command}</code></div>
-            </li>
-          ))}
-        </ol>
         <ol className="install-steps">
           {installationSteps.map((step, index) => (
-            <li key={step.title} id={installationStepId(step.title)} className="install-step">
+            <li key={step.title} className="install-step">
               <span className="install-step-number" aria-hidden="true">
                 {String(index + 1).padStart(2, "0")}
               </span>
               <h3>{step.title}</h3>
               <p>{step.description}</p>
-              <label className="install-progress">
-                <input type="checkbox" checked={Boolean(installationProgress[installationStepId(step.title)])} onChange={() => toggleInstallationStep(installationStepId(step.title))} />
-                Mark step complete
-              </label>
               <div className="install-command">
                 <code>{step.command}</code>
                 <button
@@ -2077,38 +1959,10 @@ export default function App() {
                 >
                   {copiedStep === index ? "Copied" : "Copy"}
                 </button>
-                <a className="step-link" href={`#${installationStepId(step.title)}`} onClick={() => copyInstallationLink(installationStepId(step.title))}>Link</a>
               </div>
             </li>
           ))}
         </ol>
-        <div className="compatibility-panel" aria-labelledby="compatibility-heading">
-          <h3 id="compatibility-heading">CLI compatibility</h3>
-          <label htmlFor="compatibility-workflow">Show rows for</label>
-          <select
-            id="compatibility-workflow"
-            value={compatibilityWorkflow}
-            onChange={(event) => setCompatibilityWorkflow(event.target.value as CommandName | "all")}
-          >
-            <option value="all">All workflows</option>
-            <option value="coverage">Coverage</option>
-            <option value="limits">Limits</option>
-            <option value="audit">Audit</option>
-          </select>
-          <div className="compatibility-table-wrap">
-            <table>
-              <caption className="sr-only">CLI versions filtered by workflow</caption>
-              <thead><tr><th>Version</th><th>Soroban SDK</th><th>Stellar CLI</th><th>Status</th></tr></thead>
-              <tbody>
-                {filterCompatibilityRows(cliCompatibility, compatibilityWorkflow).map((row) => (
-                  <tr key={row.version}>
-                    <td><code>{row.version}</code></td><td>{row.sorobanSdk}</td><td>{row.stellarCli}</td><td>{row.status}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
         <aside className="install-guide" aria-labelledby="install-guide-heading">
           <h3 id="install-guide-heading">Full installation instructions</h3>
           <p>
@@ -2329,8 +2183,6 @@ export default function App() {
                     ))}
                   </dl>
                   {renderModuleExample("events", "tests/events.rs", eventsExampleCode)}
-                  <h3>Cross-contract isolation</h3>
-                  <pre aria-label="event isolation example"><code>{eventIsolationExample}</code></pre>
                   <h3>Capture scenarios</h3>
                   <div className="scenario-list">
                     {eventScenarioExamples.map((scenario) => (
@@ -2456,7 +2308,617 @@ export default function App() {
                           )}
                         </div>
                       );
-  …7073 tokens truncated…Rust AST from local files. Read-only analysis with no external telemetry.</dd>
+                    })}
+                  </div>
+                </div>
+              </>
+            )}
+            {selectedModuleData.name === "tokens" && (
+              <>
+                <div className="module-doc-section">
+                  <h3>API overview</h3>
+                  <dl className="version-details">
+                    {tokensApiOverview.map((item) => (
+                      <Fragment key={item.symbol}>
+                        <dt>
+                          <code>{item.symbol}</code>
+                        </dt>
+                        <dd>{item.summary}</dd>
+                      </Fragment>
+                    ))}
+                  </dl>
+                  <h3>Quick-start walkthrough</h3>
+                  <ol>
+                    {tokensQuickStartSteps.map((step) => (
+                      <li key={step.title}>
+                        <strong>{step.title}:</strong> {step.detail}
+                      </li>
+                    ))}
+                  </ol>
+                  {renderModuleExample("tokens", "tests/tokens.rs", tokensExampleCode)}
+                  <h3>Common failure modes</h3>
+                  <ul>
+                    {tokensFailureModes.map((mode) => (
+                      <li key={mode.title}>
+                        <strong>{mode.title}:</strong> {mode.detail}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                {/* Issue #64: Version and compatibility notes for the tokens module */}
+                <div className="module-version-info">
+                  <h3>Version and compatibility</h3>
+                  <dl className="version-details">
+                    <dt>Current version</dt>
+                    <dd>Soroban SDK 27.0.x and later</dd>
+
+                    <dt>Minimum Rust version</dt>
+                    <dd>Rust 1.84 or later with wasm32v1-none target</dd>
+
+                    <dt>Token standard support</dt>
+                    <dd>Implements the Stellar Asset Contract (SEP-41) token interface (<code>transfer</code>, <code>transfer_from</code>, <code>approve</code>, <code>balance</code>, <code>allowance</code>).</dd>
+
+                    <dt>Stellar network support</dt>
+                    <dd>Compatible with Testnet and Mainnet SAC behavior using deterministic <code>i128</code> amounts.</dd>
+                  </dl>
+                  <h3>Known considerations</h3>
+                  <ul>
+                    <li><strong>Signed <code>i128</code> amounts:</strong> Token amounts and balances use <code>i128</code>; negative values or arithmetic overflows panic just like the Soroban SAC.</li>
+                    <li><strong>Authorization rules:</strong> <code>token.mint</code> uses test admin privileges, while <code>transfer</code> and <code>transfer_from</code> enforce standard SAC authorization.</li>
+                    <li><strong>Test isolation:</strong> Each <code>env.token()</code> test double is scoped to its own <code>TestEnv</code> and never shares balances across tests.</li>
+                  </ul>
+                </div>
+              </>
+            )}
+            {selectedModuleData.name === "auth" && (
+              <>
+                <div className="module-doc-section">
+                  <h3>API overview</h3>
+                  <dl className="version-details">
+                    {authApiOverview.map((item) => (
+                      <Fragment key={item.symbol}>
+                        <dt>
+                          <code>{item.symbol}</code>
+                        </dt>
+                        <dd>{item.summary}</dd>
+                      </Fragment>
+                    ))}
+                  </dl>
+                </div>
+                <div className="module-doc-section">
+                  <h3>Quick-start walkthrough</h3>
+                  <ol>
+                    {authQuickStartSteps.map((step) => (
+                      <li key={step.title}>
+                        <strong>{step.title}:</strong> {step.detail}
+                      </li>
+                    ))}
+                  </ol>
+                  {renderModuleExample("auth", "tests/auth.rs", authExampleCode)}
+                </div>
+                {/* Issue #68: Version and compatibility notes for the auth module */}
+                <div className="module-version-info">
+                  <h3>Version and compatibility</h3>
+                  <dl className="version-details">
+                    <dt>Current version</dt>
+                    <dd>Soroban SDK 27.0.x and later</dd>
+
+                    <dt>Minimum Rust version</dt>
+                    <dd>Rust 1.84 or later with wasm32v1-none target</dd>
+
+                    <dt>Stellar network support</dt>
+                    <dd>Compatible with Testnet and Mainnet authorization semantics (<code>require_auth</code> and <code>require_auth_for_args</code>).</dd>
+
+                    <dt>Mocking compatibility</dt>
+                    <dd>Designed for per-call <code>mock_auths</code> and generated <code>try_*</code> client methods that return <code>Result</code>.</dd>
+                  </dl>
+                  <h3>Known considerations</h3>
+                  <ul>
+                    <li><strong>Avoid <code>mock_all_auths</code> with <code>AuthMatrix</code>:</strong> Global auth mocking bypasses <code>require_auth</code> checks and masks missing authorization gates.</li>
+                    <li><strong>Include an unprivileged caller:</strong> <code>AuthMatrix</code> cross-checks addresses listed as allowed on other entry points; include at least one non-admin address on an open entry point.</li>
+                    <li><strong>Use <code>try_*</code> client methods:</strong> Non-<code>try</code> client methods panic on authorization failure instead of returning <code>Err</code>.</li>
+                  </ul>
+                </div>
+                <div className="module-doc-section">
+                  <h3>Troubleshooting FAQ</h3>
+                  <div className="auth-faq-list">
+                    {authTroubleshootingFaq.map((item) => {
+                      const isOpen = openAuthFaqIds[item.id] ?? false;
+                      return (
+                        <div key={item.id} className="guide-card">
+                          <div className="guide-header">
+                            <button
+                              type="button"
+                              className="guide-toggle"
+                              aria-expanded={isOpen}
+                              aria-controls={`auth-faq-panel-${item.id}`}
+                              onClick={() =>
+                                setOpenAuthFaqIds((prev) => ({ ...prev, [item.id]: !isOpen }))
+                              }
+                            >
+                              {item.question}
+                            </button>
+                          </div>
+                          {isOpen && (
+                            <div id={`auth-faq-panel-${item.id}`} className="guide-panel">
+                              <p>
+                                <strong>Cause:</strong> {item.cause}
+                              </p>
+                              <p>
+                                <strong>Solution:</strong> {item.solution}
+                              </p>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </>
+            )}
+            <button type="button" className="button secondary" onClick={() => setSelectedModule(null)}>
+              Back to all modules
+            </button>
+          </article>
+        ) : selectedModule && !selectedModuleData ? (
+          /* #137 — not-found page for invalid module routes */
+          <article className="module-not-found">
+            <h1 className="sr-only">Module Not Found</h1>
+            <div className="module-empty-icon" aria-hidden="true">
+              !
+            </div>
+            <h2 id="modules-heading">Module not found</h2>
+            <p>
+              The module "{selectedModule}" does not exist in the Soroban Testkit library.
+              Check the module name or browse the available modules below.
+            </p>
+            <button
+              type="button"
+              className="button primary"
+              onClick={() => setSelectedModule(null)}
+            >
+              View all modules
+            </button>
+          </article>
+        ) : (
+          <>
+            <header>
+              <p className="eyebrow">One prelude. Seven focused modules.</p>
+              <h2 id="modules-heading">Everything a serious contract test needs.</h2>
+              <div className="module-filter-bar">
+                <label htmlFor="module-search" className="sr-only">
+                  Filter modules
+                </label>
+                <input
+                  id="module-search"
+                  ref={moduleSearchRef}
+                  type="search"
+                  className="module-filter-input"
+                  placeholder="Search modules by name or description… (press /)"
+                  value={moduleFilter}
+                  onChange={(event) => setModuleFilter(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") {
+                      // #336: native search inputs blur or clear inconsistently.
+                      // Use the same reset as the empty-state "Reset filters"
+                      // action and keep focus in the field for continued typing.
+                      event.preventDefault();
+                      resetModuleFilter();
+                    }
+                  }}
+                  aria-label="Search modules by name or description"
+                />
+                {moduleFilter && (
+                  <button
+                    type="button"
+                    className="module-filter-clear"
+                    onClick={clearModuleSearch}
+                    aria-label="Clear module search"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+              {/* Table of contents remains a real, labelled collapsible navigation list. */}
+              <button
+                type="button"
+                className="module-card-disclosure"
+                aria-expanded={moduleTocOpen}
+                aria-controls="module-toc-list"
+                onClick={() => setModuleTocOpen((prev) => !prev)}
+              >
+                {moduleTocOpen ? "Hide" : "Show"} table of contents
+              </button>
+              <nav aria-label="Module table of contents" hidden={!moduleTocOpen}>
+                <ul id="module-toc-list">
+                  {modules.map((mod) => (
+                    <li key={mod.name}>
+                      <button
+                        type="button"
+                        className="module-card-disclosure"
+                        onClick={() => setSelectedModule(mod.name)}
+                      >
+                        {mod.name}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </nav>
+              <div className="category-filter-bar" role="group" aria-label="Filter modules by category">
+                <button
+                  type="button"
+                  className={`category-chip ${categoryFilter === null ? "active" : ""}`}
+                  onClick={() => setCategoryFilter(null)}
+                  aria-pressed={categoryFilter === null}
+                >
+                  All
+                </button>
+                {moduleCategories.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    className={`category-chip ${categoryFilter === cat ? "active" : ""}`}
+                    onClick={() => setCategoryFilter(categoryFilter === cat ? null : cat)}
+                    aria-pressed={categoryFilter === cat}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+            </header>
+
+            {filteredModules.length > 0 ? (
+              <div className="module-grid" id="module-grid">
+                {filteredModules.map((mod, index) => (
+                  <article
+                    key={mod.name}
+                    className="module-card"
+                    tabIndex={0}
+                    aria-label={`Module ${mod.name}: ${mod.description}`}
+                  >
+
+                  <article key={mod.name} className="module-card" aria-labelledby={`module-heading-${mod.name}`}>
+ main
+                    <button
+                      type="button"
+                      className="module-card-select"
+                      aria-label={`View details for ${mod.name} module`}
+                      onClick={() => setSelectedModule(mod.name)}
+                    >
+                      <span aria-hidden="true">0{index + 1}</span>
+                      <h3 id={`module-heading-${mod.name}`}>{mod.name}</h3>
+                      <p>{mod.description}</p>
+                      <span className="module-category-tag">{mod.category}</span>
+                    </button>
+                    {/* #337, #569: disclose extra information without changing the existing detail navigation. */}
+                    <button
+                      type="button"
+                      ref={(element) => {
+                        moduleCardToggleRefs.current[mod.name] = element;
+                      }}
+                      className="module-card-disclosure"
+                      aria-expanded={expandedModuleCards[mod.name] ?? false}
+                      aria-controls={`module-details-${mod.name}`}
+                      onClick={() =>
+                        setExpandedModuleCards((prev) => ({ ...prev, [mod.name]: !(prev[mod.name] ?? false) }))
+                      }
+                    >
+                      {expandedModuleCards[mod.name] ? "Hide" : "Show"} {mod.name} module summary
+                    </button>
+                    <div
+                      id={`module-details-${mod.name}`}
+                      className="module-card-details"
+                      hidden={!(expandedModuleCards[mod.name] ?? false)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Escape") {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          setExpandedModuleCards((prev) => ({ ...prev, [mod.name]: false }));
+                          moduleCardToggleRefs.current[mod.name]?.focus();
+                        }
+                      }}
+                    >
+                      <p>Testing concerns:</p>
+                      <ul>
+                        {moduleFeatureMatrix[mod.name].map((concern) => (
+                          <li key={concern}>{concern}</li>
+                        ))}
+                      </ul>
+                    </div>
+                    <div className="module-card-links" role="group" aria-label={`Workflows for ${mod.name} module`}>
+                      <h4 className="sr-only">Available workflows</h4>
+                      <a href="#commands" aria-label={`Open the command builder from the ${mod.name} module`}>
+                        Command builder
+                      </a>
+                      {moduleRelatedWorkflows[mod.name].map((workflow) => (
+                        <a
+                          key={workflow}
+                          href="#commands"
+                          aria-label={`Open the ${workflow} workflow related to ${mod.name}`}
+                          onClick={() => changeCommand(workflow)}
+                        >
+                          {workflow}
+                        </a>
+                      ))}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            ) : (
+              <div className="module-empty-state" role="status" aria-live="polite" aria-labelledby="module-empty-heading">
+                <div className="module-empty-icon" aria-hidden="true">
+                  ∅
+                </div>
+                <h3 id="module-empty-heading">{moduleFilter ? `No modules match “${moduleFilter}”` : "No modules match your filters"}</h3>
+                <p>
+                  {categoryFilter
+                    ? `No testing modules in the ${categoryFilter} category match this search.`
+                    : "No testing modules match this search."}
+                  {" "}Try adjusting your filters.
+                </p>
+                <button
+                  type="button"
+                  className="button secondary"
+                  onClick={resetModuleFilter}
+                >
+                  Reset filters
+                </button>
+              </div>
+            )}
+          </>
+        )}
+      </section>
+
+      {/* Issue #168 — Feature Matrix */}
+      <section className="feature-matrix" aria-labelledby="feature-matrix-heading">
+        <header>
+          <p className="eyebrow">Coverage at a glance</p>
+          <h2 id="feature-matrix-heading">Which modules cover each test concern?</h2>
+          <p>
+            This matrix shows which testing modules address common contract testing needs. Use it to identify
+            the right module for your test scenario.
+          </p>
+        </header>
+        <div className="matrix-table-wrap" role="region" aria-label="Module feature matrix" tabIndex={0}>
+          <table className="feature-matrix-table" aria-label="Test concerns covered by each module">
+            <thead>
+              <tr>
+                <th scope="col">Module</th>
+                {testConcerns.map((concern) => (
+                  <th key={concern} scope="col">{concern}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {modules.map((mod) => (
+                <tr key={mod.name}>
+                  <th scope="row">{mod.name}</th>
+                  {testConcerns.map((concern) => {
+                    const hasFeature = moduleFeatureMatrix[mod.name].includes(concern);
+                    return (
+                      <td key={concern} aria-label={hasFeature ? `${mod.name} supports ${concern}` : `${mod.name} does not support ${concern}`}>
+                        {hasFeature ? <span className="feature-check" aria-hidden="true">✓</span> : <span className="feature-empty" aria-hidden="true">—</span>}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* Issue #169 — Glossary */}
+      <section className="glossary" aria-labelledby="glossary-heading">
+        <header>
+          <p className="eyebrow">Learn the vocabulary</p>
+          <h2 id="glossary-heading">Testkit module terminology</h2>
+          <p>
+            Key terms and concepts used across Testkit modules. Each term links to its related testing modules
+            for deeper exploration.
+          </p>
+        </header>
+        <dl className="glossary-list">
+          {glossary.map((item) => (
+            <div key={item.term} className="glossary-item">
+              <dt id={`term-${item.term.toLowerCase().replace(/\s+/g, "-")}`}>{item.term}</dt>
+              <dd>
+                {item.definition}
+                {item.relatedModules && item.relatedModules.length > 0 && (
+                  <span className="glossary-modules">
+                    {" "}Related modules: {item.relatedModules.map((modName, index) => (
+                      <span key={modName}>
+                        <a href="#modules" onClick={() => setSelectedModule(modName)}>{modName}</a>
+                        {index < item.relatedModules!.length - 1 ? ", " : ""}
+                      </span>
+                    ))}
+                  </span>
+                )}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </section>
+
+      <section className="docs" aria-label="Soroban workflow documentation">
+        <div className="docs-header">
+          <p className="eyebrow">Prerequisites & tutorials</p>
+          <h2>Supported Rust and Soroban prerequisites</h2>
+        </div>
+
+        <div className="requirements">
+          <ul>
+            <li>
+              <strong>Rust:</strong> Rust &gt;= 1.84 with the <code>wasm32v1-none</code> target installed.
+            </li>
+            <li>
+              <strong>Soroban SDK:</strong> soroban-sdk 27.0.x for current contract builds and tests.
+            </li>
+            <li>
+              <strong>Stellar CLI:</strong> stellar-cli &gt;= 22.0.0 when you need local contract deploy or
+              inspect flows.
+            </li>
+            <li>
+              <strong>Build environment:</strong> Cargo workspace with a stable contract crate and optional
+              `cargo llvm-cov` for coverage reports.
+            </li>
+          </ul>
+        </div>
+
+        <div className="workflow-tabs" role="tablist" aria-label="Soroban workflow docs">
+          {workflowTabs.map((tab, index) => (
+            <button
+              key={tab.id}
+              id={`workflow-tab-${tab.id}`}
+              type="button"
+              role="tab"
+              aria-selected={activeWorkflow === tab.id}
+              aria-controls={`workflow-panel-${tab.id}`}
+              tabIndex={activeWorkflow === tab.id ? 0 : -1}
+              className={activeWorkflow === tab.id ? "active" : ""}
+              onClick={() => setActiveWorkflow(tab.id)}
+              onKeyDown={(event) => handleWorkflowKeyDown(event, index)}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {workflowTabs.map((tab) => (
+          <div
+            key={tab.id}
+            id={`workflow-panel-${tab.id}`}
+            role="tabpanel"
+            aria-labelledby={`workflow-tab-${tab.id}`}
+            hidden={activeWorkflow !== tab.id}
+            className="workflow-panel"
+          >
+            {tab.id === "coverage" && (
+              <>
+                <h3>Coverage workflow</h3>
+                <p>
+                  Start in the contract workspace, install the LLVM coverage tooling, and run every relevant
+                  Rust test before exporting HTML or LCOV reports.
+                </p>
+                <pre>
+                  <code>
+                    cargo llvm-cov --workspace --all-features --html{"\n"}
+                    cargo llvm-cov --workspace --lcov --output-path lcov.info
+                  </code>
+                </pre>
+                {/* Issue #80 — Ready-to-run examples for coverage workflow */}
+                <div className="coverage-examples" aria-labelledby="coverage-examples-heading">
+                  <h4 id="coverage-examples-heading">Ready-to-run examples</h4>
+                  <div className="example-grid">
+                    {coverageExamples.map((example, index) => (
+                      <div key={index} className="example-card">
+                        <h5>{example.title}</h5>
+                        <p>{example.description}</p>
+                        <pre><code>{example.command}</code></pre>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
+            {tab.id === "workspace" && (
+              <>
+                <h3>Cargo workspace layout</h3>
+                <p>Keep each Soroban contract crate in a single workspace with shared dependencies and explicit workspace members.</p>
+                <pre>
+                  <code>
+                    [workspace]{"\n"}
+                    members = [{"\n"}
+                    {"  "}"contracts/asset",{"\n"}
+                    {"  "}"contracts/escrow",{"\n"}
+                    {"  "}"contracts/auction",{"\n"}
+                    ]{"\n"}
+                    resolver = "2"
+                  </code>
+                </pre>
+              </>
+            )}
+            {tab.id === "limits" && (
+              <>
+                <h3>Resource limits workflow</h3>
+                <p>
+                  Compile once, then sweep the function and ramp argument to find the practical limit for
+                  batch_payout or any other entrypoint.
+                </p>
+                <pre>
+                  <code>
+                    soroban-testkit limits \{"\n"}
+                    {"  "}--contract target/wasm32v1-none/release/contract.wasm \{"\n"}
+                    {"  "}--fn batch_payout \{"\n"}
+                    {"  "}--ramp recipients
+                  </code>
+                </pre>
+                {/* Issue #170 — Valid function and ramp examples */}
+                <div className="parameter-examples" aria-labelledby="parameter-examples-heading">
+                  <h4 id="parameter-examples-heading">Valid function and ramp parameter examples</h4>
+                  <div className="example-grid">
+                    <div className="example-card">
+                      <h5>Function examples</h5>
+                      <ul>
+                        <li><code>batch_payout</code> — Multi-recipient payment distribution</li>
+                        <li><code>transfer</code> — Single token transfer operation</li>
+                        <li><code>execute_equal</code> — Equal distribution to recipients</li>
+                        <li><code>swap</code> — Token exchange operation</li>
+                        <li><code>mint</code> — Token creation function</li>
+                      </ul>
+                      <p className="example-note">Use the exported symbol name from your contract ABI.</p>
+                    </div>
+                    <div className="example-card">
+                      <h5>Ramp parameter examples</h5>
+                      <ul>
+                        <li><code>recipients</code> — Number of payment recipients</li>
+                        <li><code>amount</code> — Transaction amount value</li>
+                        <li><code>iterations</code> — Loop iteration count</li>
+                        <li><code>accounts</code> — Number of accounts involved</li>
+                        <li><code>entries</code> — Storage or data entries</li>
+                      </ul>
+                      <p className="example-note">Must match a parameter name in the function signature.</p>
+                    </div>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        ))}
+      </section>
+
+      {/* Issue #171 — Offline execution boundary documentation */}
+      <section className="offline-boundary" aria-labelledby="offline-boundary-heading">
+        <header>
+          <p className="eyebrow">Zero network dependency</p>
+          <h2 id="offline-boundary-heading">Offline execution boundary</h2>
+          <p>
+            The Soroban Testkit Interface generates commands that run completely offline. No contract bytecode,
+            source files, or test data ever leave your machine.
+          </p>
+        </header>
+        <div className="boundary-grid">
+          <article className="boundary-card">
+            <h3>What stays local</h3>
+            <ul>
+              <li><strong>Contract source code:</strong> Never transmitted remotely during audit scans</li>
+              <li><strong>Compiled WASM:</strong> Probed locally without deployment to test networks</li>
+              <li><strong>Test state:</strong> Deterministic environments run in isolated processes</li>
+              <li><strong>Coverage data:</strong> Generated and stored entirely on your filesystem</li>
+              <li><strong>Configuration:</strong> All command parameters remain in your terminal session</li>
+            </ul>
+          </article>
+          <article className="boundary-card">
+            <h3>Execution guarantees</h3>
+            <dl className="boundary-list">
+              <dt><code>coverage</code></dt>
+              <dd>Runs local test suites through cargo-llvm-cov. Writes HTML/LCOV reports to disk.</dd>
+              
+              <dt><code>limits</code></dt>
+              <dd>Executes WASM in child processes with mocked ledger state. Zero network RPC calls.</dd>
+              
+              <dt><code>audit</code></dt>
+              <dd>Parses Rust AST from local files. Read-only analysis with no external telemetry.</dd>
             </dl>
           </article>
           <article className="boundary-card boundary-note">
@@ -2494,9 +2956,13 @@ export default function App() {
                 aria-controls="command-workbench-panel"
                 tabIndex={command === name ? 0 : -1}
                 className={command === name ? "active" : ""}
-                onClick={() => changeCommand(name)}
+ fix/command-shell-mobile-tabs-copy-12-15
+                onClick={() => setCommand(name)}
                 onKeyDown={(event) => handleCommandTabKeyDown(event, index)}
+
+                onClick={() => changeCommand(name)}
                 aria-pressed={command === name}
+ main
               >
                 {name}
               </button>
@@ -2528,45 +2994,6 @@ export default function App() {
               Restore previous ({commandHistory.length})
             </button>
           </div>
-          <section className="preset-panel" aria-labelledby="preset-heading">
-            <div className="preset-panel-header">
-              <div><h3 id="preset-heading">Project presets</h3><p>Restore a saved configuration or reorder your workflow presets.</p></div>
-              <button type="button" className="button secondary" onClick={exportSelectedPresets}>Export selected</button>
-            </div>
-            <ol className="preset-list">
-              {savedPresets.map((preset, index) => {
-                const differs = preset.options.command !== command;
-                const selected = selectedPresetNames.includes(preset.name);
-                const preferred = preset.preferredWorkflow === command;
-                return <li key={preset.name} className={`preset-item${differs ? " preset-differs" : ""}`}>
-                  <label>
-                    <input type="checkbox" checked={selected} onChange={() => setSelectedPresetNames((names) => selected ? names.filter((name) => name !== preset.name) : [...names, preset.name])} />
-                    <span>{preset.name}</span>
-                    {differs && <span className="preset-badge">different workflow</span>}
-                  </label>
-                  <button type="button" className="button secondary" onClick={() => applyPreset(preset)}>Restore</button>
-                  <button type="button" className="button secondary" aria-pressed={preferred} onClick={() => setPreferredPreset(preset)}>
-                    {preferred ? "Preferred" : "Prefer for this workflow"}
-                  </button>
-                  <button type="button" className="icon-button" aria-label={`Move ${preset.name} up`} disabled={index === 0} onClick={() => movePreset(index, -1)}>↑</button>
-                  <button type="button" className="icon-button" aria-label={`Move ${preset.name} down`} disabled={index === savedPresets.length - 1} onClick={() => movePreset(index, 1)}>↓</button>
-                </li>;
-              })}
-            </ol>
-            <label className="preset-import">Import bundle
-              <input type="file" accept="application/json,.json" onChange={async (event) => {
-                const file = event.target.files?.[0];
-                if (!file) return;
-                try {
-                  const imported = importPresetBundle(await file.text(), savedPresets.map((preset) => preset.name));
-                  setSavedPresets((current) => [...current, ...imported]);
-                  announce(`${imported.length} presets imported`);
-                } catch { announce("Could not import that preset bundle"); }
-                event.currentTarget.value = "";
-              }}
-              />
-            </label>
-          </section>
 
           <section
             className="summary-card"
@@ -3440,7 +3867,6 @@ export default function App() {
                   Use the report to prioritize untested edge cases before shipping a contract update.
                 </li>
               </ol>
-
             </div>
           )}
         </article>
@@ -3624,14 +4050,6 @@ export default function App() {
           </div>
           {installFaqOpen && (
             <div id="install-faq-panel" className="guide-panel">
-              {installationTroubleshooting.map((entry) => (
-                <div key={entry.title} className="install-troubleshooting">
-                  <h4>{entry.title}</h4>
-                  <p><strong>Cause:</strong> {entry.cause}</p>
-                  <p><strong>Solution:</strong> {entry.solution}</p>
-                  {entry.command && <code>{entry.command}</code>}
-                </div>
-              ))}
               <h4>cargo install fails with "failed to compile"</h4>
               <p><strong>Cause:</strong> Outdated Rust toolchain or missing system dependencies.</p>
               <p><strong>Solution:</strong></p>
