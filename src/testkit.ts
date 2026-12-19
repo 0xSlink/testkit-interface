@@ -173,6 +173,9 @@ export const modules: ReadonlyArray<{
   { name: "ttl", description: "Storage lifetime and expiry simulation", category: "Storage" },
 ];
 
+export const SUPPORTED_SHELLS = ["bash", "zsh", "sh", "fish"] as const;
+export const DEFAULT_SHELL: NonNullable<CommandOptions["shell"]> = "bash";
+
 /**
  * Quote exactly one CLI argument for the selected shell. Plain paths stay
  * unquoted for readability, and ordinary paths with spaces or brace
@@ -182,7 +185,7 @@ export const modules: ReadonlyArray<{
  */
 export function quoteShellArg(
   value: string,
-  shell: CommandOptions["shell"] = "bash",
+  shell: CommandOptions["shell"] = DEFAULT_SHELL,
   alwaysQuote = false,
 ): string {
   if (value.includes("\0")) throw new Error("Shell arguments cannot contain NUL characters");
@@ -209,6 +212,10 @@ const protectOptionPrefix = (value: string) =>
 const hasPath = (value: string) => value.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "").length > 0;
 
 const quotePath = (value: string, options: CommandOptions) =>
+const quote = (value: string, options?: CommandOptions) =>
+  quoteShellArg(value, options?.shell ?? DEFAULT_SHELL);
+
+const quotePath = (value: string, options?: CommandOptions) =>
   quote(protectOptionPrefix(value), options);
 
 const getOptionalArgOrder = (options: CommandOptions): OptionalArgKey[] => {
@@ -370,6 +377,60 @@ export function formatCommandWithComments(options: CommandOptions): string {
             ...(options.strict ? ["# Fail on warnings"] : []),
           ];
   return [...comments, formatCommandLine(options, true)].join("\n");
+  const comments: string[] = [];
+
+  if (options.command === "coverage") {
+    comments.push("# Generate contract-test coverage through cargo-llvm-cov");
+    comments.push("soroban-testkit coverage \\");
+    if (hasPath(options.path)) {
+      comments.push(`  ${quotePath(options.path, options)} \\  # Project or contract path`);
+    }
+    const optionalArgs = buildOptionalArgs(options);
+    optionalArgs.forEach((arg, index) => {
+      const isLast = index === optionalArgs.length - 1;
+      if (arg.includes("--format")) {
+        comments.push(`  ${arg}${isLast ? "" : " \\"}  # Output format: html, lcov, or text`);
+      } else if (arg.includes("--open")) {
+        comments.push(`  ${arg}${isLast ? "" : " \\"}  # Open report in browser`);
+      } else {
+        comments.push(`  ${arg}${isLast ? "" : " \\"}`);
+      }
+    });
+    if (optionalArgs.length === 0 && hasPath(options.path)) {
+      comments[comments.length - 1] = comments[comments.length - 1].replace(" \\", "");
+    }
+  } else if (options.command === "limits") {
+    comments.push("# Ramp a contract input to find its practical resource ceiling");
+    const contractPath = quotePath(hasPath(options.path) ? options.path : fallbackValues.limitsContract, options);
+    const fn = options.fn || fallbackValues.limitsFunction;
+    const ramp = options.ramp || fallbackValues.limitsRamp;
+
+    comments.push("soroban-testkit limits \\");
+    comments.push(`  --contract ${contractPath} \\  # Path to compiled WASM artifact`);
+    comments.push(`  --fn ${fn} \\  # Function to probe for limits`);
+    comments.push(`  --ramp ${ramp}  # Parameter to increase`);
+  } else {
+    comments.push("# Scan contract sources for auth, arithmetic, and TTL risks");
+    const auditPath = quotePath(hasPath(options.path) ? options.path : fallbackValues.auditPath, options);
+    comments.push("soroban-testkit audit \\");
+
+    const optionalArgs = buildOptionalArgs(options);
+    if (optionalArgs.length > 0) {
+      comments.push(`  ${auditPath} \\  # Contract source directory`);
+      optionalArgs.forEach((arg, index) => {
+        const isLast = index === optionalArgs.length - 1;
+        if (arg.includes("--strict")) {
+          comments.push(`  ${arg}${isLast ? "" : " \\"}  # Fail on warnings`);
+        } else {
+          comments.push(`  ${arg}${isLast ? "" : " \\"}`);
+        }
+      });
+    } else {
+      comments.push(`  ${auditPath}  # Contract source directory`);
+    }
+  }
+
+  return comments.join("\n");
 }
 
 // Issue #145: Format command as a reusable shell script
@@ -488,15 +549,37 @@ export function validateConfiguration(data: unknown): ValidationResult {
 
   const options = config.options as Record<string, unknown>;
 
+  // Issue #477: Reject array values before reading properties
+  if (Array.isArray(config.options)) {
+    errors.push("options must be an object, not an array");
+    return { valid: false, errors, warnings };
+  }
+
   // Validate command
   const validCommands = ["coverage", "limits", "audit"];
   if (!options.command || !validCommands.includes(String(options.command))) {
     errors.push(`command must be one of: ${validCommands.join(", ")}`);
   }
 
-  // Validate path
-  if (options.path && typeof options.path !== "string") {
-    errors.push("path must be a string");
+  // Validate path (and guard against embedded NUL bytes — #478)
+  if (options.path !== undefined) {
+    if (typeof options.path !== "string") {
+      errors.push("path must be a string");
+    } else if (options.path.includes("\0")) {
+      errors.push(
+        "path contains an embedded NUL byte and is unrepresentable in a process argument",
+      );
+    }
+  }
+
+  // Validate shell (#479, #482)
+  if (options.shell !== undefined) {
+    if (
+      typeof options.shell !== "string" ||
+      !SUPPORTED_SHELLS.includes(options.shell as (typeof SUPPORTED_SHELLS)[number])
+    ) {
+      errors.push(`shell must be one of: ${SUPPORTED_SHELLS.join(", ")}`);
+    }
   }
 
   // Validate format for coverage
@@ -559,9 +642,54 @@ export function importConfigFromJson(jsonString: string): {
   }
 
   const config = data as Record<string, unknown>;
-  const options = config.options as CommandOptions;
+  const rawOptions = config.options as CommandOptions;
+  // Normalize missing shell metadata in older exports to DEFAULT_SHELL (#482)
+  const options: CommandOptions = {
+    ...rawOptions,
+    shell: rawOptions.shell ?? DEFAULT_SHELL,
+  };
 
   return { options, validation };
+}
+
+/**
+ * Converts an absolute source path into a repository-root-relative path when
+ * it lies under `repoRoot` (#475). Non-absolute paths or paths outside
+ * `repoRoot` are returned unchanged.
+ */
+export function toRepoRelativePath(targetPath: string, repoRoot?: string): string {
+  const trimmedPath = targetPath.trim();
+  const trimmedRoot = repoRoot?.trim();
+  if (!trimmedPath || !trimmedRoot) return targetPath;
+
+  const normPath = trimmedPath.replace(/\\/g, "/").replace(/\/+$/, "") || "/";
+  const normRoot = trimmedRoot.replace(/\\/g, "/").replace(/\/+$/, "") || "/";
+
+  if (!normPath.startsWith("/") || !normRoot.startsWith("/")) {
+    return targetPath;
+  }
+  if (normPath === normRoot) {
+    return ".";
+  }
+  const prefix = normRoot === "/" ? "/" : `${normRoot}/`;
+  if (normPath.startsWith(prefix)) {
+    return `./${normPath.slice(prefix.length)}`;
+  }
+  return targetPath;
+}
+
+/**
+ * Builds an Audit command preview, normalizing `options.path` relative to
+ * `repoRoot` when it lies under the repository root (#475).
+ */
+export function previewAuditCommand(options: CommandOptions, repoRoot?: string): string {
+  if (options.command !== "audit") {
+    return buildCommand(options);
+  }
+  const resolvedPath = hasPath(options.path)
+    ? toRepoRelativePath(options.path, repoRoot)
+    : options.path;
+  return buildCommand({ ...options, path: resolvedPath });
 }
 
 export interface EffectiveDefaultRow {
@@ -1001,3 +1129,97 @@ export const localFileGuides: Record<CommandName, LocalFileGuide> = {
       "100% offline, read-only and non-destructive. Source code is parsed locally without external telemetry.",
   },
 };
+
+// Issue #473: Audit source tree example
+export interface AuditSourceTreeExample {
+  title: string;
+  description: string;
+  structure: string;
+  nestedExample: {
+    path: string;
+    strictOutput: string;
+    standardOutput: string;
+  };
+}
+
+export const auditSourceTreeExample: AuditSourceTreeExample = {
+  title: "Understanding the audit source tree",
+  description: "The audit command scans Rust source files recursively within the specified directory. Here's how nested source directories work:",
+  structure: `project-root/
+├── contracts/
+│   ├── escrow/
+│   │   └── src/
+│   │       ├── lib.rs
+│   │       └── auth.rs
+│   └── token/
+│       └── src/
+│           └── lib.rs
+└── shared/
+    └── utils.rs`,
+  nestedExample: {
+    path: "./contracts/escrow/src",
+    strictOutput: "Scanned 2 files (lib.rs, auth.rs)\nFound 1 warning: Missing require_auth in transfer\n--strict enabled: exit code 1",
+    standardOutput: "Scanned 2 files (lib.rs, auth.rs)\nFound 1 warning: Missing require_auth in transfer\nStandard mode: exit code 0",
+  },
+};
+
+// Issue #476: Audit output triage guide
+export interface AuditTriageEntry {
+  symptom: string;
+  cause: string;
+  nextStep: string;
+}
+
+export const auditOutputTriageGuide: AuditTriageEntry[] = [
+  {
+    symptom: "Path not found or no .rs files",
+    cause: "The specified directory doesn't exist, is empty, or contains no Rust source files.",
+    nextStep: "Verify the path points to your contract's src/ directory. Try `ls -la <path>` to confirm .rs files exist.",
+  },
+  {
+    symptom: "Authentication warnings in multiple files",
+    cause: "Entry points are missing require_auth() or require_auth_for_args() calls before privileged operations.",
+    nextStep: "Review each flagged function. Add address.require_auth() at the start of privileged entry points.",
+  },
+  {
+    symptom: "Arithmetic overflow warnings",
+    cause: "Unchecked arithmetic operations (+, -, *) may panic on overflow in WASM builds.",
+    nextStep: "Replace with checked_add(), checked_sub(), checked_mul() and return contract errors on overflow.",
+  },
+  {
+    symptom: "TTL extension missing warnings",
+    cause: "Persistent storage entries are accessed without calling extend_ttl(), risking data expiration.",
+    nextStep: "Call env.storage().persistent().extend_ttl() after reads and before writes for critical keys.",
+  },
+  {
+    symptom: "No findings reported",
+    cause: "Either the code passes all checks, or the audit patterns don't cover your specific security model.",
+    nextStep: "Review the scan output for 'Scanned N files'. If N=0, check the path. If N>0, consider manual review.",
+  },
+];
+
+// Issue #474: Audit rerun note structure
+export interface AuditRerunNote {
+  command: string;
+  revision: string;
+  outcome: string;
+  timestamp: string;
+}
+
+export function generateAuditRerunNote(command: string, revision: string = ""): string {
+  const timestamp = new Date().toISOString();
+  const note = `# Audit rerun note
+Command: ${command}
+Revision: ${revision || "(capture git SHA or tag here)"}
+Timestamp: ${timestamp}
+Outcome: (record findings count and exit status after running)
+
+## Instructions
+1. Copy this note before running the audit
+2. Fill in the git revision: \`git rev-parse HEAD\`
+3. Run the command and record the outcome
+4. Save this note with your security review documentation
+
+This ensures audit results are reproducible across code changes.`;
+  return note;
+}
