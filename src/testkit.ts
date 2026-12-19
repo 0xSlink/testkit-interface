@@ -524,6 +524,12 @@ export function validateConfiguration(data: unknown): ValidationResult {
 
   const options = config.options as Record<string, unknown>;
 
+  // Issue #477: Reject array values before reading properties
+  if (Array.isArray(config.options)) {
+    errors.push("options must be an object, not an array");
+    return { valid: false, errors, warnings };
+  }
+
   // Validate command
   const validCommands = ["coverage", "limits", "audit"];
   if (!options.command || !validCommands.includes(String(options.command))) {
@@ -1098,3 +1104,97 @@ export const localFileGuides: Record<CommandName, LocalFileGuide> = {
       "100% offline, read-only and non-destructive. Source code is parsed locally without external telemetry.",
   },
 };
+
+// Issue #473: Audit source tree example
+export interface AuditSourceTreeExample {
+  title: string;
+  description: string;
+  structure: string;
+  nestedExample: {
+    path: string;
+    strictOutput: string;
+    standardOutput: string;
+  };
+}
+
+export const auditSourceTreeExample: AuditSourceTreeExample = {
+  title: "Understanding the audit source tree",
+  description: "The audit command scans Rust source files recursively within the specified directory. Here's how nested source directories work:",
+  structure: `project-root/
+├── contracts/
+│   ├── escrow/
+│   │   └── src/
+│   │       ├── lib.rs
+│   │       └── auth.rs
+│   └── token/
+│       └── src/
+│           └── lib.rs
+└── shared/
+    └── utils.rs`,
+  nestedExample: {
+    path: "./contracts/escrow/src",
+    strictOutput: "Scanned 2 files (lib.rs, auth.rs)\nFound 1 warning: Missing require_auth in transfer\n--strict enabled: exit code 1",
+    standardOutput: "Scanned 2 files (lib.rs, auth.rs)\nFound 1 warning: Missing require_auth in transfer\nStandard mode: exit code 0",
+  },
+};
+
+// Issue #476: Audit output triage guide
+export interface AuditTriageEntry {
+  symptom: string;
+  cause: string;
+  nextStep: string;
+}
+
+export const auditOutputTriageGuide: AuditTriageEntry[] = [
+  {
+    symptom: "Path not found or no .rs files",
+    cause: "The specified directory doesn't exist, is empty, or contains no Rust source files.",
+    nextStep: "Verify the path points to your contract's src/ directory. Try `ls -la <path>` to confirm .rs files exist.",
+  },
+  {
+    symptom: "Authentication warnings in multiple files",
+    cause: "Entry points are missing require_auth() or require_auth_for_args() calls before privileged operations.",
+    nextStep: "Review each flagged function. Add address.require_auth() at the start of privileged entry points.",
+  },
+  {
+    symptom: "Arithmetic overflow warnings",
+    cause: "Unchecked arithmetic operations (+, -, *) may panic on overflow in WASM builds.",
+    nextStep: "Replace with checked_add(), checked_sub(), checked_mul() and return contract errors on overflow.",
+  },
+  {
+    symptom: "TTL extension missing warnings",
+    cause: "Persistent storage entries are accessed without calling extend_ttl(), risking data expiration.",
+    nextStep: "Call env.storage().persistent().extend_ttl() after reads and before writes for critical keys.",
+  },
+  {
+    symptom: "No findings reported",
+    cause: "Either the code passes all checks, or the audit patterns don't cover your specific security model.",
+    nextStep: "Review the scan output for 'Scanned N files'. If N=0, check the path. If N>0, consider manual review.",
+  },
+];
+
+// Issue #474: Audit rerun note structure
+export interface AuditRerunNote {
+  command: string;
+  revision: string;
+  outcome: string;
+  timestamp: string;
+}
+
+export function generateAuditRerunNote(command: string, revision: string = ""): string {
+  const timestamp = new Date().toISOString();
+  const note = `# Audit rerun note
+Command: ${command}
+Revision: ${revision || "(capture git SHA or tag here)"}
+Timestamp: ${timestamp}
+Outcome: (record findings count and exit status after running)
+
+## Instructions
+1. Copy this note before running the audit
+2. Fill in the git revision: \`git rev-parse HEAD\`
+3. Run the command and record the outcome
+4. Save this note with your security review documentation
+
+This ensures audit results are reproducible across code changes.`;
+  return note;
+}
