@@ -980,6 +980,7 @@ function useCopyFeedback() {
 
 export default function App() {
   const [theme, setTheme] = useState<"dark" | "light">("dark");
+  const [outputFontScale, setOutputFontScale] = useState<number>(1);
   const [command, setCommand] = useState<CommandName>("coverage");
   const [path, setPath] = useState(".");
   const [format, setFormat] = useState<"html" | "lcov" | "text">("html");
@@ -2909,10 +2910,38 @@ export default function App() {
               Active generated command: {generated}
             </div>
             {/* Issue #34 — focusable so the command stays selectable without the clipboard */}
-            <code data-testid="command-output" ref={commandOutputRef} tabIndex={0}>
+            <code
+              data-testid="command-output"
+              ref={commandOutputRef}
+              tabIndex={0}
+              style={{ "--output-font-scale": outputFontScale } as React.CSSProperties}
+            >
               {highlightCommand(generated)}
             </code>
             <div className="output-actions">
+              <div className="output-font-controls" role="group" aria-label="Command output font size">
+                <button
+                  type="button"
+                  aria-label="Decrease output font size"
+                  onClick={() => setOutputFontScale((s) => Math.max(0.85, Number((s - 0.15).toFixed(2))))}
+                >
+                  A-
+                </button>
+                <button
+                  type="button"
+                  aria-label="Reset output font size"
+                  onClick={() => setOutputFontScale(1)}
+                >
+                  100%
+                </button>
+                <button
+                  type="button"
+                  aria-label="Increase output font size"
+                  onClick={() => setOutputFontScale((s) => Math.min(1.45, Number((s + 0.15).toFixed(2))))}
+                >
+                  A+
+                </button>
+              </div>
               <button type="button" className="button-reset" onClick={handleReset}>
                 Reset
               </button>

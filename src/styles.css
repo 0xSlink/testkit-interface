@@ -2213,4 +2213,13 @@ main pre[tabindex="0"]:focus-visible {
   margin-bottom: var(--space-md);
   font-family: var(--font-mono);
 }
- main
+
+.output code {
+  font-size: calc(0.95rem * var(--output-font-scale, 1));
+}
+
+.output-font-controls {
+  display: inline-flex;
+  gap: 0.25rem;
+  align-items: center;
+}
