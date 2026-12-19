@@ -66,5 +66,21 @@ describe("Copy as Script bash syntax (#262)", () => {
       expect(result.error).toBeUndefined();
       expect(result.status, result.stderr).toBe(0);
     });
+
+    it("preserves tab-separated directory names in limits contract argument (#499)", () => {
+      const wasmPath = "contracts\tdir/my_contract.wasm";
+      const script = formatCommandAsScript({ ...baseOptions, command: "limits", path: wasmPath });
+      expect(script).toContain(`CONTRACT="${wasmPath}"`);
+      expect(script).toContain('--contract "$CONTRACT"');
+
+      const probe = script.replace(
+        "soroban-testkit limits",
+        "python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))'",
+      );
+      const res = spawnSync("bash", ["-c", probe], { encoding: "utf8" });
+      expect(res.status, res.stderr).toBe(0);
+      const firstLine = res.stdout.trim().split("\n")[0];
+      expect(JSON.parse(firstLine)).toEqual(["--contract", wasmPath, "--fn", "batch_payout", "--ramp", "recipients"]);
+    });
   });
 });
