@@ -30,6 +30,9 @@ import {
   installationStepId,
   INSTALL_PROGRESS_STORAGE_KEY,
   loadInstallationProgress,
+  auditSourceTreeExample,
+  auditOutputTriageGuide,
+  generateAuditRerunNote,
 } from "./testkit";
 import { copyToClipboard } from "./clipboard";
 import { CORE_REPO_URL, INSTALL_GUIDE_URL, INTERFACE_REPO_URL } from "./links";
@@ -4299,6 +4302,62 @@ soroban-testkit = "0.2.0"`}</code>
               </ol>
               <p className="reference-note">
                 {localFileGuides.audit.offlineGuarantee}
+              </p>
+            </article>
+            
+            {/* Issue #473: Audit source tree example */}
+            <article className="reference-card">
+              <h3>{auditSourceTreeExample.title}</h3>
+              <p>{auditSourceTreeExample.description}</p>
+              <pre aria-label="Project directory structure"><code>{auditSourceTreeExample.structure}</code></pre>
+              <div className="nested-example">
+                <h4>Nested source directory example</h4>
+                <p>Path: <code>{auditSourceTreeExample.nestedExample.path}</code></p>
+                <details>
+                  <summary>Strict mode output</summary>
+                  <pre><code>{auditSourceTreeExample.nestedExample.strictOutput}</code></pre>
+                </details>
+                <details>
+                  <summary>Standard mode output</summary>
+                  <pre><code>{auditSourceTreeExample.nestedExample.standardOutput}</code></pre>
+                </details>
+              </div>
+            </article>
+
+            {/* Issue #476: Audit output triage guide */}
+            <article className="reference-card">
+              <h3>Audit output triage guide</h3>
+              <p>Separate missing path symptoms from reported findings with these next steps:</p>
+              <dl className="triage-guide">
+                {auditOutputTriageGuide.map((entry, index) => (
+                  <div key={index}>
+                    <dt><strong>{entry.symptom}</strong></dt>
+                    <dd>
+                      <p><em>Cause:</em> {entry.cause}</p>
+                      <p><em>Next step:</em> {entry.nextStep}</p>
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </article>
+
+            {/* Issue #474: Audit rerun note */}
+            <article className="reference-card">
+              <h3>Audit rerun note</h3>
+              <p>Capture the command, a supplied revision, and a blank outcome field for reproducibility:</p>
+              <pre aria-label="Audit rerun note template">
+                <code>{generateAuditRerunNote(buildCommand({
+                  command: "audit",
+                  path: "./src",
+                  format: "text",
+                  open: false,
+                  fn: "",
+                  ramp: "",
+                  strict: true,
+                }))}</code>
+              </pre>
+              <p className="reference-note">
+                Save this note with your security review documentation to reproduce audit results across code changes.
               </p>
             </article>
           </div>
