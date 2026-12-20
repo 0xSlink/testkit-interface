@@ -850,3 +850,52 @@ describe("paths beginning with an option prefix", () => {
  main
   });
 });
+
+
+// Issue #477: Guard imported options against array values
+describe("validateConfiguration with array options (#477)", () => {
+  it("rejects an options array with a field-specific object error", () => {
+    const result = validateConfiguration({
+      options: [
+        { command: "coverage", path: ".", format: "html", open: true, fn: "", ramp: "", strict: false },
+      ],
+    });
+
+    expect(result.valid).toBe(false);
+    expect(result.errors).toContain("options must be an object, not an array");
+  });
+
+  it("accepts a valid exported configuration as a control", () => {
+    const result = validateConfiguration({
+      options: {
+        command: "coverage",
+        path: "./contracts",
+        format: "html",
+        open: true,
+        fn: "",
+        ramp: "",
+        strict: false,
+      },
+    });
+
+    expect(result.valid).toBe(true);
+    expect(result.errors).toHaveLength(0);
+  });
+
+  it("includes a focused regression check with before-and-after example", () => {
+    // Before fix: array would be coerced to object and accessed, possibly causing undefined behavior
+    const arrayInput = {
+      options: [{ command: "coverage", path: ".", format: "html", open: false, fn: "", ramp: "", strict: false }],
+    };
+    const arrayResult = validateConfiguration(arrayInput);
+    expect(arrayResult.valid).toBe(false);
+    expect(arrayResult.errors[0]).toContain("array");
+
+    // After fix: proper object structure is accepted
+    const objectInput = {
+      options: { command: "coverage", path: ".", format: "html", open: false, fn: "", ramp: "", strict: false },
+    };
+    const objectResult = validateConfiguration(objectInput);
+    expect(objectResult.valid).toBe(true);
+  });
+});

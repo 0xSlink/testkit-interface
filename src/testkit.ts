@@ -173,16 +173,19 @@ export const modules: ReadonlyArray<{
   { name: "ttl", description: "Storage lifetime and expiry simulation", category: "Storage" },
 ];
 
- fix/command-shell-mobile-tabs-copy-12-15
+export const SUPPORTED_SHELLS = ["bash", "zsh", "sh", "fish"] as const;
+export const DEFAULT_SHELL: NonNullable<CommandOptions["shell"]> = "bash";
+
 /**
  * Quote exactly one CLI argument for the selected shell. Plain paths stay
- * unquoted for readability, and ordinary paths with spaces retain double
- * quotes. Single quotes prevent expansion of dollars, command substitutions,
+ * unquoted for readability, and ordinary paths with spaces or brace
+ * expressions retain double quotes so Bash does not split or brace-expand them.
+ * Single quotes prevent expansion of dollars, command substitutions,
  * metacharacters and embedded newlines.
  */
 export function quoteShellArg(
   value: string,
-  shell: CommandOptions["shell"] = "bash",
+  shell: CommandOptions["shell"] = DEFAULT_SHELL,
   alwaysQuote = false,
 ): string {
   if (value.includes("\0")) throw new Error("Shell arguments cannot contain NUL characters");
@@ -198,14 +201,6 @@ export function quoteShellArg(
 const quote = (value: string, options: CommandOptions) =>
   quoteShellArg(value, options.shell);
 
-const quote = (value: string) => {
-  if (/^[A-Za-z0-9_./-]+$/.test(value)) return value;
-  if (/^[A-Za-z0-9_./\s-]+$/.test(value)) return `"${value}"`;
-
-  // Paths with shell-significant characters must remain one literal POSIX argument.
-  return `'${value.replace(/'/g, "'\\''")}'`;
-};
-
 /**
  * A path that begins with "-" would be parsed by the CLI as an option flag
  * (e.g. "--format" or "-v"). Anchor such relative paths to the current
@@ -214,10 +209,14 @@ const quote = (value: string) => {
 const protectOptionPrefix = (value: string) =>
   value.startsWith("-") ? `./${value}` : value;
 
-const hasPath = (value: string) => value.trim().length > 0;
+const hasPath = (value: string) => value.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "").length > 0;
 
-const quotePath = (value: string) => quote(protectOptionPrefix(value));
- main
+const quotePath = (value: string, options: CommandOptions) =>
+const quote = (value: string, options?: CommandOptions) =>
+  quoteShellArg(value, options?.shell ?? DEFAULT_SHELL);
+
+const quotePath = (value: string, options?: CommandOptions) =>
+  quote(protectOptionPrefix(value), options);
 
 const getOptionalArgOrder = (options: CommandOptions): OptionalArgKey[] => {
   if (options.command === "coverage") {
@@ -278,11 +277,7 @@ export function buildCommand(options: CommandOptions): string {
     }
     return [
       "soroban-testkit coverage",
- fix/command-shell-mobile-tabs-copy-12-15
-      options.path && quote(options.path, options),
-
-      hasPath(options.path) ? quotePath(options.path) : "",
- main
+      hasPath(options.path) ? quotePath(options.path, options) : "",
       ...buildOptionalArgs(options),
     ]
       .filter(Boolean)
@@ -293,11 +288,7 @@ export function buildCommand(options: CommandOptions): string {
     return [
       "soroban-testkit limits",
       "--contract",
- fix/command-shell-mobile-tabs-copy-12-15
-      quote(options.path || fallbackValues.limitsContract, options),
-
-      quotePath(hasPath(options.path) ? options.path : fallbackValues.limitsContract),
- main
+      quotePath(hasPath(options.path) ? options.path : fallbackValues.limitsContract, options),
       "--fn",
       quote(options.fn || fallbackValues.limitsFunction, options),
       "--ramp",
@@ -307,11 +298,7 @@ export function buildCommand(options: CommandOptions): string {
 
   return [
     "soroban-testkit audit",
- fix/command-shell-mobile-tabs-copy-12-15
-    quote(options.path || fallbackValues.auditPath, options),
-
-    quotePath(hasPath(options.path) ? options.path : fallbackValues.auditPath),
- main
+    quotePath(hasPath(options.path) ? options.path : fallbackValues.auditPath, options),
     ...buildOptionalArgs(options),
   ]
     .filter(Boolean)
@@ -328,11 +315,7 @@ export function formatCommandLine(
 
   if (options.command === "coverage") {
     const args: string[] = [];
- fix/command-shell-mobile-tabs-copy-12-15
-    if (options.path) args.push(quote(options.path, options));
-
-    if (hasPath(options.path)) args.push(quotePath(options.path));
- main
+    if (hasPath(options.path)) args.push(quotePath(options.path, options));
     args.push(...buildOptionalArgs(options));
 
     if (args.length === 0) {
@@ -346,7 +329,7 @@ export function formatCommandLine(
   }
 
   if (options.command === "limits") {
-    const contractPath = quote(options.path || fallbackValues.limitsContract, options);
+    const contractPath = quotePath(hasPath(options.path) ? options.path : fallbackValues.limitsContract, options);
     const fn = quote(options.fn || fallbackValues.limitsFunction, options);
     const ramp = quote(options.ramp || fallbackValues.limitsRamp, options);
 
@@ -359,11 +342,7 @@ export function formatCommandLine(
   }
 
   // audit
- fix/command-shell-mobile-tabs-copy-12-15
-  const auditPath = quote(options.path || fallbackValues.auditPath, options);
-
-  const auditPath = quotePath(options.path || fallbackValues.auditPath);
- main
+  const auditPath = quotePath(hasPath(options.path) ? options.path : fallbackValues.auditPath, options);
   const auditArgs = buildOptionalArgs(options).map((arg) => `  ${arg}`);
 
   return [
@@ -377,7 +356,6 @@ export function formatCommandLine(
 // Keep comment lines *before* the shell command: inline comments after a
 // backslash continuation would turn the next argument into a new command.
 export function formatCommandWithComments(options: CommandOptions): string {
- fix/command-shell-mobile-tabs-copy-12-15
   const comments =
     options.command === "coverage"
       ? [
@@ -399,68 +377,13 @@ export function formatCommandWithComments(options: CommandOptions): string {
             ...(options.strict ? ["# Fail on warnings"] : []),
           ];
   return [...comments, formatCommandLine(options, true)].join("\n");
-}
-
-// Issue #145: Format command as a reusable Bash script.
-// The script has a Bash shebang regardless of the interactive shell selector.
-export function formatCommandAsScript(options: CommandOptions): string {
-  const lines = [
-    "#!/usr/bin/env bash",
-    "",
-    "# Soroban Testkit command script",
-    `# Generated: ${new Date().toISOString()}`,
-    `# Workflow: ${options.command}`,
-    "",
-    "set -e  # Exit on error",
-    "",
-  ];
-
-  const assignment = (value: string) => quoteShellArg(value, "bash", true);
-  const addCommand = (name: string, args: string[]) => {
-    if (args.length === 0) {
-      lines.push(`soroban-testkit ${name}`);
-    } else {
-      lines.push(`soroban-testkit ${name} \\`);
-      args.forEach((arg, index) => {
-        lines.push(`  ${arg}${index < args.length - 1 ? " \\" : ""}`);
-      });
-    }
-  };
-
-  if (options.command === "coverage") {
-    lines.push("# Coverage workflow configuration");
-    lines.push(`PROJECT_PATH=${assignment(options.path || ".")}`);
-    lines.push(`FORMAT=${assignment(options.format)}`);
-    lines.push(`OPEN_REPORT=${options.open ? "true" : "false"}`);
-    lines.push("");
-    lines.push("# Generate coverage report");
-    addCommand("coverage", ['"$PROJECT_PATH"', ...buildOptionalArgs(options)]);
-  } else if (options.command === "limits") {
-    lines.push("# Resource limits configuration");
-    lines.push(`CONTRACT=${assignment(options.path || fallbackValues.limitsContract)}`);
-    lines.push(`FUNCTION=${assignment(options.fn || fallbackValues.limitsFunction)}`);
-    lines.push(`RAMP_PARAM=${assignment(options.ramp || fallbackValues.limitsRamp)}`);
-    lines.push("");
-    lines.push("# Run resource limits test");
-    addCommand("limits", ['--contract "$CONTRACT"', '--fn "$FUNCTION"', '--ramp "$RAMP_PARAM"']);
-  } else {
-    lines.push("# Audit workflow configuration");
-    lines.push(`SOURCE_PATH=${assignment(options.path || fallbackValues.auditPath)}`);
-    lines.push(`STRICT_MODE=${options.strict ? "true" : "false"}`);
-    lines.push("");
-    lines.push("# Run security audit");
-    addCommand("audit", ['"$SOURCE_PATH"', ...buildOptionalArgs(options)]);
-  }
-
-  lines.push("", 'echo "Command completed successfully"');
-
   const comments: string[] = [];
-  
+
   if (options.command === "coverage") {
     comments.push("# Generate contract-test coverage through cargo-llvm-cov");
     comments.push("soroban-testkit coverage \\");
     if (hasPath(options.path)) {
-      comments.push(`  ${quotePath(options.path)} \\  # Project or contract path`);
+      comments.push(`  ${quotePath(options.path, options)} \\  # Project or contract path`);
     }
     const optionalArgs = buildOptionalArgs(options);
     optionalArgs.forEach((arg, index) => {
@@ -478,19 +401,19 @@ export function formatCommandAsScript(options: CommandOptions): string {
     }
   } else if (options.command === "limits") {
     comments.push("# Ramp a contract input to find its practical resource ceiling");
-    const contractPath = quotePath(hasPath(options.path) ? options.path : fallbackValues.limitsContract);
+    const contractPath = quotePath(hasPath(options.path) ? options.path : fallbackValues.limitsContract, options);
     const fn = options.fn || fallbackValues.limitsFunction;
     const ramp = options.ramp || fallbackValues.limitsRamp;
-    
+
     comments.push("soroban-testkit limits \\");
     comments.push(`  --contract ${contractPath} \\  # Path to compiled WASM artifact`);
     comments.push(`  --fn ${fn} \\  # Function to probe for limits`);
     comments.push(`  --ramp ${ramp}  # Parameter to increase`);
   } else {
     comments.push("# Scan contract sources for auth, arithmetic, and TTL risks");
-    const auditPath = quotePath(options.path || fallbackValues.auditPath);
+    const auditPath = quotePath(hasPath(options.path) ? options.path : fallbackValues.auditPath, options);
     comments.push("soroban-testkit audit \\");
-    
+
     const optionalArgs = buildOptionalArgs(options);
     if (optionalArgs.length > 0) {
       comments.push(`  ${auditPath} \\  # Contract source directory`);
@@ -506,7 +429,7 @@ export function formatCommandAsScript(options: CommandOptions): string {
       comments.push(`  ${auditPath}  # Contract source directory`);
     }
   }
-  
+
   return comments.join("\n");
 }
 
@@ -579,7 +502,6 @@ export function formatCommandAsScript(options: CommandOptions): string {
   lines.push("");
   lines.push('echo "Command completed successfully"');
 
- main
   return lines.join("\n");
 }
 
@@ -627,15 +549,37 @@ export function validateConfiguration(data: unknown): ValidationResult {
 
   const options = config.options as Record<string, unknown>;
 
+  // Issue #477: Reject array values before reading properties
+  if (Array.isArray(config.options)) {
+    errors.push("options must be an object, not an array");
+    return { valid: false, errors, warnings };
+  }
+
   // Validate command
   const validCommands = ["coverage", "limits", "audit"];
   if (!options.command || !validCommands.includes(String(options.command))) {
     errors.push(`command must be one of: ${validCommands.join(", ")}`);
   }
 
-  // Validate path
-  if (options.path && typeof options.path !== "string") {
-    errors.push("path must be a string");
+  // Validate path (and guard against embedded NUL bytes — #478)
+  if (options.path !== undefined) {
+    if (typeof options.path !== "string") {
+      errors.push("path must be a string");
+    } else if (options.path.includes("\0")) {
+      errors.push(
+        "path contains an embedded NUL byte and is unrepresentable in a process argument",
+      );
+    }
+  }
+
+  // Validate shell (#479, #482)
+  if (options.shell !== undefined) {
+    if (
+      typeof options.shell !== "string" ||
+      !SUPPORTED_SHELLS.includes(options.shell as (typeof SUPPORTED_SHELLS)[number])
+    ) {
+      errors.push(`shell must be one of: ${SUPPORTED_SHELLS.join(", ")}`);
+    }
   }
 
   // Validate format for coverage
@@ -698,9 +642,54 @@ export function importConfigFromJson(jsonString: string): {
   }
 
   const config = data as Record<string, unknown>;
-  const options = config.options as CommandOptions;
+  const rawOptions = config.options as CommandOptions;
+  // Normalize missing shell metadata in older exports to DEFAULT_SHELL (#482)
+  const options: CommandOptions = {
+    ...rawOptions,
+    shell: rawOptions.shell ?? DEFAULT_SHELL,
+  };
 
   return { options, validation };
+}
+
+/**
+ * Converts an absolute source path into a repository-root-relative path when
+ * it lies under `repoRoot` (#475). Non-absolute paths or paths outside
+ * `repoRoot` are returned unchanged.
+ */
+export function toRepoRelativePath(targetPath: string, repoRoot?: string): string {
+  const trimmedPath = targetPath.trim();
+  const trimmedRoot = repoRoot?.trim();
+  if (!trimmedPath || !trimmedRoot) return targetPath;
+
+  const normPath = trimmedPath.replace(/\\/g, "/").replace(/\/+$/, "") || "/";
+  const normRoot = trimmedRoot.replace(/\\/g, "/").replace(/\/+$/, "") || "/";
+
+  if (!normPath.startsWith("/") || !normRoot.startsWith("/")) {
+    return targetPath;
+  }
+  if (normPath === normRoot) {
+    return ".";
+  }
+  const prefix = normRoot === "/" ? "/" : `${normRoot}/`;
+  if (normPath.startsWith(prefix)) {
+    return `./${normPath.slice(prefix.length)}`;
+  }
+  return targetPath;
+}
+
+/**
+ * Builds an Audit command preview, normalizing `options.path` relative to
+ * `repoRoot` when it lies under the repository root (#475).
+ */
+export function previewAuditCommand(options: CommandOptions, repoRoot?: string): string {
+  if (options.command !== "audit") {
+    return buildCommand(options);
+  }
+  const resolvedPath = hasPath(options.path)
+    ? toRepoRelativePath(options.path, repoRoot)
+    : options.path;
+  return buildCommand({ ...options, path: resolvedPath });
 }
 
 export interface EffectiveDefaultRow {
@@ -1140,3 +1129,97 @@ export const localFileGuides: Record<CommandName, LocalFileGuide> = {
       "100% offline, read-only and non-destructive. Source code is parsed locally without external telemetry.",
   },
 };
+
+// Issue #473: Audit source tree example
+export interface AuditSourceTreeExample {
+  title: string;
+  description: string;
+  structure: string;
+  nestedExample: {
+    path: string;
+    strictOutput: string;
+    standardOutput: string;
+  };
+}
+
+export const auditSourceTreeExample: AuditSourceTreeExample = {
+  title: "Understanding the audit source tree",
+  description: "The audit command scans Rust source files recursively within the specified directory. Here's how nested source directories work:",
+  structure: `project-root/
+├── contracts/
+│   ├── escrow/
+│   │   └── src/
+│   │       ├── lib.rs
+│   │       └── auth.rs
+│   └── token/
+│       └── src/
+│           └── lib.rs
+└── shared/
+    └── utils.rs`,
+  nestedExample: {
+    path: "./contracts/escrow/src",
+    strictOutput: "Scanned 2 files (lib.rs, auth.rs)\nFound 1 warning: Missing require_auth in transfer\n--strict enabled: exit code 1",
+    standardOutput: "Scanned 2 files (lib.rs, auth.rs)\nFound 1 warning: Missing require_auth in transfer\nStandard mode: exit code 0",
+  },
+};
+
+// Issue #476: Audit output triage guide
+export interface AuditTriageEntry {
+  symptom: string;
+  cause: string;
+  nextStep: string;
+}
+
+export const auditOutputTriageGuide: AuditTriageEntry[] = [
+  {
+    symptom: "Path not found or no .rs files",
+    cause: "The specified directory doesn't exist, is empty, or contains no Rust source files.",
+    nextStep: "Verify the path points to your contract's src/ directory. Try `ls -la <path>` to confirm .rs files exist.",
+  },
+  {
+    symptom: "Authentication warnings in multiple files",
+    cause: "Entry points are missing require_auth() or require_auth_for_args() calls before privileged operations.",
+    nextStep: "Review each flagged function. Add address.require_auth() at the start of privileged entry points.",
+  },
+  {
+    symptom: "Arithmetic overflow warnings",
+    cause: "Unchecked arithmetic operations (+, -, *) may panic on overflow in WASM builds.",
+    nextStep: "Replace with checked_add(), checked_sub(), checked_mul() and return contract errors on overflow.",
+  },
+  {
+    symptom: "TTL extension missing warnings",
+    cause: "Persistent storage entries are accessed without calling extend_ttl(), risking data expiration.",
+    nextStep: "Call env.storage().persistent().extend_ttl() after reads and before writes for critical keys.",
+  },
+  {
+    symptom: "No findings reported",
+    cause: "Either the code passes all checks, or the audit patterns don't cover your specific security model.",
+    nextStep: "Review the scan output for 'Scanned N files'. If N=0, check the path. If N>0, consider manual review.",
+  },
+];
+
+// Issue #474: Audit rerun note structure
+export interface AuditRerunNote {
+  command: string;
+  revision: string;
+  outcome: string;
+  timestamp: string;
+}
+
+export function generateAuditRerunNote(command: string, revision: string = ""): string {
+  const timestamp = new Date().toISOString();
+  const note = `# Audit rerun note
+Command: ${command}
+Revision: ${revision || "(capture git SHA or tag here)"}
+Timestamp: ${timestamp}
+Outcome: (record findings count and exit status after running)
+
+## Instructions
+1. Copy this note before running the audit
+2. Fill in the git revision: \`git rev-parse HEAD\`
+3. Run the command and record the outcome
+4. Save this note with your security review documentation
+
+This ensures audit results are reproducible across code changes.`;
+  return note;
+}
